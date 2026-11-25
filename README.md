@@ -110,7 +110,7 @@ A hidden debug menu can be accessed for all Nichibutsu 68000 (Armed F Based) tit
 
 <br>
 
-<table><tr><th>Chouji Meikyuu Legion </th><th>Debugging Features [legion, legionj, legionjb]</th></tr><tr><td><p align="center"><img src="https://user-images.githubusercontent.com/32810066/173247174-3ff281fe-89b1-4bae-8340-8e482c5d92b8.png"></img></p></td><td><p align="left">Chouji Meikyuu Legion has hidden debug dipswitches by enabling offsets at<br>0x000488 and 0x0001d6. Bank 1, switch 8 enables these options on bank 2,<br>switch 7 and 8. <br><br>This enables P1 and P2 Invunerability and the ability to overclock the games<br>framerate by holding the 2P Start Bttn.<br><br>The dipswitch information was taken from mame, the overclocked framerate<br>was discovered during core development.<br><br>These features are enabled in the MRA's for the corresponding sets.</p></td><tr><th>Tatakae! Big Fighter</th><th>Debugging Features [skyrobo, bigfghtr]</th></tr><tr><td><p align="center"><img src="https://user-images.githubusercontent.com/32810066/176574476-6852cfd5-7129-4147-b8d3-0e9f835633dd.png"></img></p></td><td><p align="left">There are two dipswitches labeled unused in the in the Tatakae! Big Fighter manual.<br><br>The dipswitch location for bank 2, switch 6 enables invulnerability and the ability to <br>skip the level by pressing P2 Start Bttn. <br><br>The dipswitch location on bank 2, switch 8 enables pause in game, this was used for<br>development debugging.</p></td></table>
+<table><tr><th>Chouji Meikyuu Legion </th><th>Debugging Features [legion, legionj, legionjb]</th></tr><tr><td><p align="center"><img src="https://user-images.githubusercontent.com/32810066/173247174-3ff281fe-89b1-4bae-8340-8e482c5d92b8.png"></img></p></td><td><p align="left">Chouji Meikyuu Legion has hidden debug dipswitches by enabling offsets at<br>0x000488 and 0x0001d6. Bank 1, switch 8 enables these options on bank 2,<br>switch 7 and 8. <br><br>This enables P1 and P2 Invunerability and the ability to overclock the games<br>framerate by holding the 2P Start Bttn.<br><br>The dipswitch information was taken from mame, the overclocked framerate<br>was discovered during core development.<br><br>The MRAs here load the unmodified ROMs, so these switches only work with those two<br>ROM patches applied (MAME's LEGION_HACK). The OSD option <b>Turbo (Legion Sets)</b>,<br>shown for the Legion sets only, holds P2 Start for the frame-rate shortcut.</p></td><tr><th>Tatakae! Big Fighter</th><th>Debugging Features [skyrobo, bigfghtr]</th></tr><tr><td><p align="center"><img src="https://user-images.githubusercontent.com/32810066/176574476-6852cfd5-7129-4147-b8d3-0e9f835633dd.png"></img></p></td><td><p align="left">There are two dipswitches labeled unused in the in the Tatakae! Big Fighter manual.<br><br>The dipswitch location for bank 2, switch 6 enables invulnerability and the ability to <br>skip the level by pressing P2 Start Bttn. <br><br>The dipswitch location on bank 2, switch 8 enables pause in game, this was used for<br>development debugging.</p></td></table>
 
 # Core Features
 
@@ -121,6 +121,10 @@ A hidden debug menu can be accessed for all Nichibutsu 68000 (Armed F Based) tit
   **Left/Right** to change slot. Slots are written to
   `savestates/Arcade/<MRA name>_<n>.ss` and survive a core reload. Modelled on Arcade-TaitoF2_MiSTer; only state that does not
   rebuild itself within a frame is stored.
+- A slot is checked before anything is restored (its size, every section and the end marker). An empty, short or
+  other-version slot is ignored and the game keeps running.
+- A save marks the slot empty first and publishes it only when complete, so a reset (F3) during a save leaves the copy on
+  the SD card as it was. Autoincrement moves to the next slot after a completed save.
 
 ### High Score Saving
 
@@ -142,12 +146,14 @@ A hidden debug menu can be accessed for all Nichibutsu 68000 (Armed F Based) tit
 ### H/V Adjustments
 
 - There are two H/V toggles, H/V-sync positioning adjust and H/V-sync width adjust. Positioning will move the display for centering on CRT display. The sync width adjust can be used to for sync issues (rolling) without modifying the video timings.
+- With Direct Video, V-sync is kept far enough into the blanking that every picture line stays inside the HDMI active area,
+  so the extreme V-sync settings move less there.
 
 ### Scandoubler Options
 
-- Additional toggle to enable the scandoubler without changing ini settings and new scanline option for 100% is available, this draws a black line every other frame. Below is an example.
+- Additional toggle to enable the scandoubler without changing ini settings. Below is an example.
 
-<table><tr><th>Scandoubler Fx</th><th>Scanlines 25%</th><th>Scanlines 50%</th><th>Scanlines 75%</th><th>Scanlines 100%</th><tr><td><br> <p align="center"><img width="160" height="120" src="https://user-images.githubusercontent.com/32810066/195706756-30bf8961-ade1-4789-b79c-544c2772d97f.png"></td><td><br> <p align="center"><img width="160" height="120" src="https://user-images.githubusercontent.com/32810066/195706760-3b1e5d99-9e85-4e3e-893d-c556f77b74ba.png"></td><td><br> <p align="center"><img width="160" height="120" src="https://user-images.githubusercontent.com/32810066/195706763-e52061fc-c092-4ae4-a8c6-4cc2ffc97ac3.png"></td><td><br> <p align="center"><img width="160" height="120" src="https://user-images.githubusercontent.com/32810066/195706764-7484cca4-f304-431e-8bf3-987c0e358f19.png"></td><td><br> <p align="center"><img width="160" height="120" src="https://user-images.githubusercontent.com/32810066/195706768-96d2ea94-54f5-48ed-9f71-c4fd826897b9.png"></td></tr></table>
+<table><tr><th>Scandoubler Fx</th><th>Scanlines 25%</th><th>Scanlines 50%</th><th>Scanlines 75%</th><tr><td><br> <p align="center"><img width="160" height="120" src="https://user-images.githubusercontent.com/32810066/195706756-30bf8961-ade1-4789-b79c-544c2772d97f.png"></td><td><br> <p align="center"><img width="160" height="120" src="https://user-images.githubusercontent.com/32810066/195706760-3b1e5d99-9e85-4e3e-893d-c556f77b74ba.png"></td><td><br> <p align="center"><img width="160" height="120" src="https://user-images.githubusercontent.com/32810066/195706763-e52061fc-c092-4ae4-a8c6-4cc2ffc97ac3.png"></td><td><br> <p align="center"><img width="160" height="120" src="https://user-images.githubusercontent.com/32810066/195706764-7484cca4-f304-431e-8bf3-987c0e358f19.png"></td></tr></table>
 
 ### GFX Layer Toggle
 

@@ -1,9 +1,14 @@
 // From MiSTer-devel/Arcade-TaitoF2_MiSTer @ 9438df98f1ea826c5398db43587992def0124603 (rtl/memory_stream.sv), Martin Donlon, GPL-2.0+.
-// Unmodified.
+// ArmedFMD changes: the slot address is latched at start; a save first clears the slot's size (counter
+// unchanged, so Main does not flush it) and publishes size + counter only when complete; abort (game reset)
+// cancels after the current DDR access; verify_start walks a slot exactly as a load would and checks the
+// header size, every chunk's index/width/count against its adaptor, and the terminator, changing nothing;
+// ok reports whether the last operation completed.
 module memory_stream #(parameter COUNT = 32)
 (
     input               clk,
     input               reset,
+    input               abort,
 
     ddr_if.to_host      ddr,
 
@@ -21,12 +26,14 @@ module memory_stream #(parameter COUNT = 32)
     input      [31:0]   length,
     input               read_start,
     input               write_start,
+    input               verify_start,
 
     output reg          query_req,
     output reg [31:0]   chunk_address,
-    output      [7:0]   chunk_select,
+    output logic [7:0]  chunk_select,
 
-    output              busy
+    output              busy,
+    output reg          ok
 );
 
     typedef enum
@@ -47,7 +54,13 @@ module memory_stream #(parameter COUNT = 32)
         READ_HEADER,
         READ_HEADER_WAIT,
         WRITE_HEADER,
-        WRITE_HEADER_WAIT
+        WRITE_HEADER_WAIT,
+        CLEAR_HEADER,
+        CLEAR_HEADER_WAIT,
+        VERIFY_MEM_REQ,
+        VERIFY_MEM_WAIT,
+        VERIFY_QUERY,
+        VERIFY_SKIP
     } state_t;
 
     state_t state;
@@ -68,6 +81,11 @@ module memory_stream #(parameter COUNT = 32)
     reg [1:0]  chunk_width;
     reg [CHUNK_BITS-1:0] chunk_index;
     reg        is_reading;
+    reg        is_verify;
+    reg        aborting;
+    reg        need_word;           // verify: the next item starts a new 64-bit word
+    reg [7:0]  expect_index;        // verify: next chunk index
+    reg [31:0] base_addr;           // slot address, latched at start
 
     reg [31:0] next_chunk_address;
     wire chunk_data_ack = data_ack;
@@ -96,8 +114,25 @@ module memory_stream #(parameter COUNT = 32)
             query_req <= 0;
             chunk_index <= 0;
             is_reading <= 0;
+            is_verify <= 0;
+            aborting <= 0;
+            ok <= 0;
+        end
+        else if (aborting && !ddr.busy) begin
+            // cancelled: stop once no DDR access is waiting
+            state <= IDLE;
+            ddr.acquire <= 0;
+            ddr.read <= 0;
+            ddr.write <= 0;
+            write_req <= 0;
+            read_req <= 0;
+            query_req <= 0;
+            aborting <= 0;
+            ok <= 0;
         end
         else begin
+            if (abort && state != IDLE) aborting <= 1;
+
             case (state)
                 IDLE: begin
                     // Default signals
@@ -112,17 +147,17 @@ module memory_stream #(parameter COUNT = 32)
                     chunk_remaining <= 0;
                     current_addr <= start_addr + 32'd8;
                     end_addr <= start_addr + length;
+                    base_addr <= start_addr;
                     word_counter <= 0;
                     buffer <= 64'h0;
+                    expect_index <= 0;
 
                     // Check for start signals
-                    if (read_start) begin
+                    if (read_start | write_start | verify_start) begin
+                        ok <= 0;
                         state <= READ_HEADER;
-                        is_reading <= 1;
-                        ddr.acquire <= 1;
-                    end else if (write_start) begin
-                        state <= READ_HEADER;
-                        is_reading <= 0;
+                        is_reading <= read_start;
+                        is_verify <= verify_start & ~read_start;
                         ddr.acquire <= 1;
                     end
                 end
@@ -130,7 +165,7 @@ module memory_stream #(parameter COUNT = 32)
                 READ_HEADER: begin
                     if (~ddr.busy) begin
                         ddr.read <= 1;
-                        ddr.addr <= start_addr;
+                        ddr.addr <= base_addr;
                         state <= READ_HEADER_WAIT;
                     end
                 end
@@ -141,13 +176,39 @@ module memory_stream #(parameter COUNT = 32)
                         if (ddr.rdata_ready) begin
                             header_data <= ddr.rdata;
 
-                            if (is_reading) begin
+                            if (is_verify) begin
+                                // the size must be non-zero and fit the slot
+                                if (ddr.rdata[61:32] == 30'd0 || { ddr.rdata[61:32], 2'b00 } > length - 32'd8) begin
+                                    state <= IDLE;
+                                end else begin
+                                    end_addr <= current_addr + { ddr.rdata[61:32], 2'b00 };
+                                    chunk_remaining <= 0;
+                                    state <= VERIFY_MEM_REQ;
+                                end
+                            end else if (is_reading) begin
                                 end_addr <= current_addr + { ddr.rdata[61:32], 2'b00 };
                                 state <= READ_MEM_REQ;
                             end else begin
-                                state <= QUERY_GATHER_FIRST;
+                                state <= CLEAR_HEADER;
                             end
                         end
+                    end
+                end
+
+                // save: mark the slot empty (counter unchanged) until the new state is complete
+                CLEAR_HEADER: begin
+                    if (~ddr.busy) begin
+                        ddr.write <= 1;
+                        ddr.addr <= base_addr;
+                        ddr.wdata <= { 32'd0, header_data[31:0] };
+                        state <= CLEAR_HEADER_WAIT;
+                    end
+                end
+
+                CLEAR_HEADER_WAIT: begin
+                    if (~ddr.busy) begin
+                        ddr.write <= 0;
+                        state <= QUERY_GATHER_FIRST;
                     end
                 end
 
@@ -155,8 +216,8 @@ module memory_stream #(parameter COUNT = 32)
                     bit [31:0] len;
                     if (~ddr.busy) begin
                         ddr.write <= 1;
-                        ddr.addr <= start_addr;
-                        len = current_addr - (start_addr + 32'd8);
+                        ddr.addr <= base_addr;
+                        len = current_addr - (base_addr + 32'd8);
                         ddr.wdata[63:32] <= { 2'b00, len[31:2] };
                         ddr.wdata[31:0] <= header_data[31:0] + 32'd1;
                         state <= WRITE_HEADER_WAIT;
@@ -166,7 +227,86 @@ module memory_stream #(parameter COUNT = 32)
                 WRITE_HEADER_WAIT: begin
                     if (~ddr.busy) begin
                         ddr.write <= 0;
+                        ok <= 1;
                         state <= IDLE;
+                    end
+                end
+
+                // verify: read the next chunk header (or the terminator)
+                VERIFY_MEM_REQ: begin
+                    if (current_addr >= end_addr) begin
+                        state <= IDLE;                          // no terminator
+                    end else if (!ddr.busy) begin
+                        ddr.addr <= current_addr & 32'hFFFFFFF8;
+                        current_addr <= current_addr + 8;
+                        ddr.read <= 1;
+                        state <= VERIFY_MEM_WAIT;
+                    end
+                end
+
+                VERIFY_MEM_WAIT: begin
+                    if (!ddr.busy) begin
+                        ddr.read <= 0;
+                        if (ddr.rdata_ready) begin
+                            if (&ddr.rdata[63:56]) begin
+                                // every chunk seen and the size ends here
+                                ok <= ( expect_index == 8'(COUNT) ) && ( current_addr == end_addr );
+                                state <= IDLE;
+                            end else if (ddr.rdata[63:56] != expect_index || ddr.rdata[55:34] != 22'd0) begin
+                                state <= IDLE;
+                            end else begin
+                                chunk_remaining <= ddr.rdata[31:0];
+                                chunk_width <= ddr.rdata[33:32];
+                                chunk_index <= ddr.rdata[56+CHUNK_BITS-1:56];
+                                write_req <= 1;
+                                query_req <= 1;
+                                query_delay <= 0;
+                                state <= VERIFY_QUERY;
+                            end
+                        end
+                    end
+                end
+
+                // verify: the adaptor must report the same count and width
+                VERIFY_QUERY: begin
+                    if (chunk_data_ack) begin
+                        query_req <= 0;
+                        write_req <= 0;
+                        if (read_data[31:0] != chunk_remaining || read_data[33:32] != chunk_width) begin
+                            state <= IDLE;
+                        end else begin
+                            expect_index <= expect_index + 8'd1;
+                            need_word <= 1;
+                            state <= VERIFY_SKIP;
+                        end
+                    end else if (&query_delay) begin
+                        query_req <= 0;
+                        write_req <= 0;
+                        state <= IDLE;                          // no adaptor
+                    end else begin
+                        query_delay <= query_delay + 1;
+                    end
+                end
+
+                // verify: step over the chunk's items exactly as READ_STREAM consumes them
+                VERIFY_SKIP: begin
+                    if (chunk_remaining == 0) begin
+                        state <= VERIFY_MEM_REQ;
+                    end else if (need_word) begin
+                        if (current_addr >= end_addr) begin
+                            state <= IDLE;                      // truncated
+                        end else begin
+                            current_addr <= current_addr + 8;
+                            need_word <= 0;
+                        end
+                    end else begin
+                        chunk_remaining <= chunk_remaining - 1;
+                        if (word_counter == word_end[chunk_width]) begin
+                            word_counter <= 0;
+                            need_word <= 1;
+                        end else begin
+                            word_counter <= word_counter + 1;
+                        end
                     end
                 end
 
@@ -188,6 +328,7 @@ module memory_stream #(parameter COUNT = 32)
                             buffer <= ddr.rdata;
                             if (chunk_remaining == 0) begin
                                 if (&ddr.rdata[63:56]) begin
+                                    ok <= 1;
                                     state <= IDLE;
                                 end else begin
                                     chunk_remaining <= ddr.rdata[31:0];

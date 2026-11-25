@@ -57,7 +57,7 @@ ddr_if  ddr_ss();
 
 
 wire [1:0]  aspect_ratio = status[9:8];
-wire [2:0]  scan_lines = status[6:4];
+wire [2:0]  scan_lines = ( status[6:4] > 3'd4 ) ? 3'd4 : status[6:4];   // arcade_video has no CRT 100%
 wire [3:0]  hs_offset = status[27:24];
 wire [3:0]  vs_offset = status[31:28];
 wire [3:0]  hs_width  = status[59:56];
@@ -70,6 +70,7 @@ wire gfx4_en = ~(status[40] | key_spr_enable);
 
 // Vertical games: Armed F and Legion.
 wire is_vertical = ( pcb == 2 || pcb == 5 || pcb == 6 || pcb == 7 );
+wire is_legion   = ( pcb == 5 || pcb == 6 || pcb == 7 );
 wire rotate_off  = status[3];
 wire show_rotated = is_vertical & ~rotate_off & ~direct_video;
 
@@ -85,7 +86,7 @@ localparam CONF_STR = {
     "P1O[9:8],Aspect Ratio,Original,Full Screen,[ARC1],[ARC2];",
     "H1P1O[3],Rotate Screen,Yes,No (Original);",
     "P1-;",
-    "P1O[6:4],Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%,CRT 100%;",
+    "P1O[6:4],Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
     "P1O[10],Force Scandoubler,Off,On;",
     "P1-;",
     "P1O[27:24],H-sync Pos Adj,0,1,2,3,4,5,6,7,-8,-7,-6,-5,-4,-3,-2,-1;",
@@ -99,7 +100,7 @@ localparam CONF_STR = {
     "P2O[21],Dim video after 10s,Off,On;",
     "P3,Debug Settings;",
     "P3-;",
-    "P3O[11],Turbo (Legion Sets),Off,On;",
+    "H3P3O[11],Turbo (Legion Sets),Off,On;",
     "P3O[35],Service Menu,Off,On;",
     "P3O[36],Debug Menu,Off,On;",
     "P3-;",
@@ -148,7 +149,7 @@ wire [31:0] joy0_full, joy1_full;
 wire [15:0] joy0 = joy0_full[15:0];
 wire [15:0] joy1 = joy1_full[15:0];
 
-// Menu mask: [0] direct video, [1] horizontal game, [2] no hiscore.
+// Menu mask: [0] direct video, [1] horizontal game, [2] no hiscore, [3] not Legion.
 hps_io #(.CONF_STR(CONF_STR)) hps_io
 (
     .clk_sys(clk_sys),
@@ -161,7 +162,7 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
     .status_set(ss_status_set),
     .info_req(ss_info_req),
     .info(ss_info),
-    .status_menumask({13'd0, ~hs_present, ~is_vertical, direct_video}),
+    .status_menumask({12'd0, ~is_legion, ~hs_present, ~is_vertical, direct_video}),
     .forced_scandoubler(hps_forced_scandoubler),
     .gamma_bus(gamma_bus),
     .direct_video(direct_video),
@@ -197,7 +198,7 @@ wire        direct_video;
 wire        ioctl_download;
 wire        ioctl_upload;
 wire        ioctl_upload_req;
-wire        ioctl_wait = 1'b0;
+wire        ioctl_wait;         // rom_controller: a ROM word is waiting for the SDRAM
 wire        ioctl_wr;
 wire [15:0] ioctl_index;
 wire [26:0] ioctl_addr_full;
@@ -251,7 +252,8 @@ wire        p2_up      = joy1[3] | key_p2_up | status[36];
 wire [3:0]  p2_buttons = joy1[7:4] | {key_p2_d, key_p2_c, key_p2_b | status[36], key_p2_a | status[36]};
 
 wire        start1  = joy0[8] | key_start_1p;
-wire        start2  = joy1[8] | key_start_2p | status[11];
+// Turbo holds P2 Start for Legion's debug frame-rate shortcut (needs the MAME LEGION_HACK ROM patch).
+wire        start2  = joy1[8] | key_start_2p | ( status[11] & is_legion );
 wire        coin_a  = joy0[9] | key_coin_a;
 wire        coin_b  = joy1[9] | key_coin_b;
 wire        b_pause = joy0[10] | joy1[10] | key_pause ;
@@ -259,12 +261,12 @@ wire        btn_ss  = joy0[13] | joy1[13];
 
 // Keyboard handler
 
-wire key_start_1p, key_start_2p, key_coin_a, key_coin_b;
-wire key_test, key_reset, key_service, key_pause;
-wire key_txt_enable, key_fg_enable, key_bg_enable, key_spr_enable;
+reg  key_start_1p, key_start_2p, key_coin_a, key_coin_b;
+reg  key_test, key_reset, key_service, key_pause;
+reg  key_txt_enable, key_fg_enable, key_bg_enable, key_spr_enable;
 
-wire key_p1_up, key_p1_left, key_p1_down, key_p1_right, key_p1_a, key_p1_b, key_p1_c, key_p1_d;
-wire key_p2_up, key_p2_left, key_p2_down, key_p2_right, key_p2_a, key_p2_b, key_p2_c, key_p2_d;
+reg  key_p1_up, key_p1_left, key_p1_down, key_p1_right, key_p1_a, key_p1_b, key_p1_c, key_p1_d;
+reg  key_p2_up, key_p2_left, key_p2_down, key_p2_right, key_p2_a, key_p2_b, key_p2_c, key_p2_d;
 
 wire pressed = ps2_key[9];
 
@@ -453,6 +455,7 @@ video_timing video_timing (
     .clk_pix(ce_6m),
     .reset(1'b0),
     .h288(pcb_288),
+    .dv(direct_video),
     .hc(hc),
     .vc(vc),
     .hs_offset(hs_offset),
@@ -467,7 +470,7 @@ video_timing video_timing (
 
 // PAUSE SYSTEM
 wire    pause_cpu;
-wire    hs_pause;
+wire    hs_pause = 1'b0;   // the hiscore module never pauses the game
 
 // 8 bits per colour, 72MHz sys clk
 pause #(8,8,8,72) pause 
@@ -506,6 +509,20 @@ arcade_video #(320,24) arcade_video   // max active width
         .fx(scan_lines)
 );
 
+// Save states take the DDRAM port from screen_rotate while active, so rotation writes during that time are lost.
+// Hold back the output vblank (frame swap) while the newest finished frame lost some, so the last complete
+// frame stays up until a clean one is written (triple-buffered mode; low-latency mode has only two buffers).
+reg rot_frame_hit, rot_newest_bad, rot_old_vs;
+always @(posedge clk_sys) begin
+    rot_old_vs <= VGA_VS;
+    if ( ddr_ss.acquire ) rot_frame_hit <= 1'b1;
+    if ( ~rot_old_vs & VGA_VS ) begin
+        rot_newest_bad <= rot_frame_hit | ddr_ss.acquire;
+        rot_frame_hit  <= ddr_ss.acquire;
+    end
+end
+wire rot_fb_vbl = FB_VBL & ~( rot_newest_bad & ~FB_LL );
+
 // Save states take the DDRAM port from screen_rotate while active.
 wire [28:0] rot_ddr_addr;
 wire [63:0] rot_ddr_din;
@@ -516,7 +533,8 @@ screen_rotate screen_rotate (
     .CLK_VIDEO, .CE_PIXEL,
     .VGA_R, .VGA_G, .VGA_B, .VGA_HS, .VGA_VS, .VGA_DE,
     .rotate_ccw, .no_rotate, .flip, .video_rotated,
-    .FB_EN, .FB_FORMAT, .FB_WIDTH, .FB_HEIGHT, .FB_BASE, .FB_STRIDE, .FB_VBL, .FB_LL,
+    .FB_EN, .FB_FORMAT, .FB_WIDTH, .FB_HEIGHT, .FB_BASE, .FB_STRIDE, .FB_LL,
+    .FB_VBL( rot_fb_vbl ),
     .DDRAM_CLK( rot_ddr_clk ),
     .DDRAM_BUSY( DDRAM_BUSY ),
     .DDRAM_BURSTCNT( rot_ddr_burst ),
@@ -536,10 +554,12 @@ assign DDRAM_WE       = ddr_ss.acquire ? ddr_ss.write      : rot_ddr_we;
 assign DDRAM_RD       = ddr_ss.acquire ? ddr_ss.read       : rot_ddr_rd;
 assign ddr_ss.rdata       = DDRAM_DOUT;
 assign ddr_ss.rdata_ready = DDRAM_DOUT_READY;
-assign ddr_ss.busy        = DDRAM_BUSY;
+// Wait-request only matters while a command is held: memory_stream takes read data only when !busy, so a
+// wait-request during a read return would drop the word and hang the save or load.
+assign ddr_ss.busy        = DDRAM_BUSY & ( ddr_ss.read | ddr_ss.write );
 
-wire [9:0] tx_x ;
-wire [9:0] tx_y ;
+reg  [9:0] tx_x ;
+reg  [9:0] tx_y ;
 
 wire [9:0] tile_x_ofs = 10'd85;
 wire [9:0] y_adj = pcb_288 ? 10'd0 : 10'd8 ;
@@ -553,11 +573,11 @@ wire [8:0] vc_spr    = flip_screen ? vsum[8:0] - 9'd1 - vc : vc;
 
 always @ (*) begin
     if ( pcb == 2 || pcb == 3 ) begin
-        tx_x <= hc_tile + tile_x_ofs;
-        tx_y <= vc_tile - y_adj ;
+        tx_x = hc_tile + tile_x_ofs;
+        tx_y = vc_tile - y_adj ;
     end else begin
-        tx_x <= hc_tile - ( tile_x_ofs - 10'd42 );
-        tx_y <= vc_tile - y_adj ;
+        tx_x = hc_tile - ( tile_x_ofs - 10'd42 );
+        tx_y = vc_tile - y_adj ;
     end
 end
 
@@ -657,9 +677,10 @@ always @ (posedge clk_sys) if ( ce_6m ) begin
             gfx_txt_attr_addr <= { tx_x[8], 1'b1, tx_x[7:3], tx_y[7:3] } ;
         end
         
-        gfx1_addr <= { gfx_txt_attr_dout[1:0], ( has_nb1414m4 == 0 || gfx_txt_addr > 12'h12 ) ? gfx_txt_dout[7:0] : 8'h0 , tx_y[2:0], tx_x_latch[2:1] } ;  
+        // NB1414M4 boards: cells 0x00-0x11 hold the command block and draw as tile 0, attribute 0 (MAME)
+        gfx1_addr <= { txt_reserved ? 2'b00 : gfx_txt_attr_dout[1:0], txt_reserved ? 8'h0 : gfx_txt_dout[7:0], tx_y[2:0], tx_x_latch[2:1] } ;  
 
-        gfx_txt_attr_latch <= gfx_txt_attr_dout;
+        gfx_txt_attr_latch <= txt_reserved ? 8'h0 : gfx_txt_attr_dout;
 
         gfx_txt_attr_latch2 <= gfx_txt_attr_latch;
         
@@ -723,6 +744,7 @@ end
 
 
 reg draw_pix ;
+wire txt_reserved = has_nb1414m4 && ( gfx_txt_addr < 12'h12 );
 
 wire mcu_hold_68k;   // holds the 68K's MCU latch read
 
@@ -741,7 +763,7 @@ always @ (posedge clk_sys) begin
             m68k_dtack_n <= 0;
         end else
         m68k_dtack_n <= m68k_rom_cs ? !m68k_rom_valid :
-                        m68k_txt_ram_cs ? !txt_ram_valid :
+                        m68k_txt_ram_cs ? ( !m68k_lds_n & ( m68k_rw ? !txt_rd_ok : !txt_wr_done ) ) :
                         irq_i8751_cs ? mcu_hold_68k :
 //                        irq_z80_cs ? nb1414m4_busy :
                         0;
@@ -755,7 +777,7 @@ always @ (posedge clk_sys) begin
                      m68k_tile_pal_cs ? m68k_tile_pal_dout :
                      m68k_spr_cs  ? ram68k_sprite_dout :
                      m68k_spr_pal_cs ? m68k_spr_pal_dout :
-                     m68k_txt_ram_cs ? { 8'h00, m68k_txt_attr_ram_dout } :
+                     m68k_txt_ram_cs ? { 8'h00, txt_rd_data } :
                      m68k_bg_ram_cs ? m68k_bg_ram_dout :
                      m68k_fg_ram_cs ? m68k_fg_ram_dout :
                      input_p1_cs ? p1 :
@@ -767,442 +789,56 @@ always @ (posedge clk_sys) begin
     end
 end 
 
-// vblank handling 
-// process interrupt and sprite buffering
-always @ (posedge clk_sys ) begin
+// NB1414M4 text controller (rtl/nb1414m4.sv). Parameters 0x00-0x11 are mirrored from text RAM port A writes.
+wire         nb1414m4_busy;
+wire         nb_wr;
+wire  [11:0] nb_wr_addr;
+wire   [7:0] nb_wr_data;
+wire  [13:0] nb1414m4_address;
+wire   [7:0] nb1414m4_dout;
+wire [143:0] nb_par;
+wire  [11:0] nb_ss_out;
+reg          nb_start;
+reg    [4:0] nb1414m4_frame;
+reg          nb_frame_tick;
 
-end
- 
-reg         nb1414m4_busy;
-reg  [7:0]  nb1414m4_cmd_state;
-reg  [3:0]  nb1414m4_dma_state;
-reg         nb1414m4_wr;
-reg         nb1414m4_erase;
-reg  [15:0] nb1414m4_cmd;
-reg  [15:0] nb1414m4_next_cmd;
-reg  [14:0] nb1414m4_cmd_addr;
-reg  [14:0] nb1414m4_cmd_src;
-reg  [13:0] nb1414m4_src;
-reg  [13:0] nb1414m4_dst; // might need to change
-reg  [13:0] nb1414m4_dst_attr;
-reg  [13:0] nb1414m4_idx;
-reg  [13:0] nb1414m4_dma_size;
-reg  [4:0]  nb1414m4_frame;
-reg         nb1414m4_use_buffer;
-reg  [7:0]  nb1414m4_buffer[15:0];
+nb1414m4 nb1414m4
+(
+    .clk        ( clk_sys ),
+    .reset      ( reset | ~has_nb1414m4 ),
+    .abort      ( ss_restore_reset ),
+    .start      ( nb_start ),
+    .frame_tick ( nb_frame_tick ),
+    .flicker    ( nb1414m4_frame[4] ),
+    .par_we     ( ssr_txt_we ),
+    .par_addr   ( ssr_txt_addr ),
+    .par_data   ( ssr_txt_data ),
+    .par        ( nb_par ),
+    .rom_addr   ( nb1414m4_address ),
+    .rom_q      ( nb1414m4_dout ),
+    .wr         ( nb_wr ),
+    .wr_addr    ( nb_wr_addr ),
+    .wr_data    ( nb_wr_data ),
+    .busy       ( nb1414m4_busy ),
+    .ss_out     ( nb_ss_out ),
+    .ss_in      ( ssm_nb_state ),
+    .ss_wr      ( ss_misc_wr )
+);
 
-reg  [13:0] nb1414m4_address;
-wire [7:0]  nb1414m4_dout;
-wire [7:0]  nb1414m4_din;
-wire [7:0]  nb1414m4_tile;
-wire [7:0]  nb1414m4_pal;
-reg  [7:0]  nb1414m4_credits;
-reg [23:0]  nb1414m4_p1;
-reg [23:0]  nb1414m4_p2;
-
-//	dst = (m_data[0x330 + ((mcu_cmd & 0xf) * 2)] << 8) | (m_data[0x331 + ((mcu_cmd & 0xf) * 2)] & 0xff);
-//	dst &= 0x3fff;
-
-always @ (posedge clk_sys) begin
-    if ( reset == 1 || ss_restore_reset ) begin
-        nb1414m4_cmd_state <= 0;
-        nb1414m4_dma_state <= 0;
-        nb1414m4_wr <= 0;
-        nb1414m4_erase <= 0;
-        nb1414m4_use_buffer <= 0;
-    end else if ( nb1414m4_busy == 1 ) begin
-        // 0x200 command
-        // default to draw
-        
-        if ( nb1414m4_cmd[15:8] == 8'h02 ) begin
-            // 200 command
-            // lookup dst in m4 rom table. index is part of command
-            if ( nb1414m4_cmd_state == 0 ) begin
-                nb1414m4_cmd_state <= 1;
-                // setup read for high byte of destination
-                // mcu_cmd & 0x87
-                nb1414m4_address[13:0] <= 14'h330 + { nb1414m4_cmd[2:0], 1'b0 } ;
-            end else if ( nb1414m4_cmd_state == 1 ) begin
-                // need a cycle to read
-                nb1414m4_cmd_state <= 2;
-            end else if ( nb1414m4_cmd_state == 2 ) begin
-                // latch in high byte of source
-                nb1414m4_src[13:8] <= nb1414m4_dout[5:0];
-                // setup read for low byte of destination
-                nb1414m4_address[13:0] <= 14'h331 + { nb1414m4_cmd[2:0], 1'b0 } ;
-                nb1414m4_cmd_state <= 3;
-            end else if ( nb1414m4_cmd_state == 3 ) begin
-                // need a cycle to read
-                nb1414m4_cmd_state <= 4;
-            end else if ( nb1414m4_cmd_state == 4 ) begin
-                // latch in low byte of source
-                nb1414m4_src[7:0] <= nb1414m4_dout[7:0];
-                // start dma
-                nb1414m4_cmd_state <= 5;
-            end else if ( nb1414m4_cmd_state == 5 ) begin
-                nb1414m4_idx <= 0;
-                if ( nb1414m4_src[10:0] == 0 ) begin
-                    // start after command data
-                    // dma(src, 0x0000, 0x400, 1, vram);
-                    nb1414m4_dma_size <= 14'h400;
-                    nb1414m4_dst <= 0;
-                    nb1414m4_dma_state <= 4'h1;
-                    nb1414m4_cmd_state <= 8'h06 ;
-                end else begin
-                    //fill(0x0000, m_data[src], m_data[src + 1], vram);
-                    nb1414m4_cmd_state <= 8'h90;
-                end
-            end else if ( nb1414m4_cmd_state == 8'h06 ) begin                
-                // wait for dma
-                if ( nb1414m4_dma_state == 4'hf ) begin
-                    // done
-                    nb1414m4_cmd_state <= 8'hff;
-                end
-            end
-        end if ( nb1414m4_cmd[15:8] == 8'h00 ) begin
-            if ( nb1414m4_cmd_state == 0 ) begin
-                // read credits
-                nb1414m4_cmd_state <= 1;
-                nb1414m4_use_buffer <= 0;
-
-                // setup read for high byte of destination
-                // mcu_cmd & 0x87
-                // nb1414m4_address[13:0] <= 14'h00f ;
-            end else if ( nb1414m4_cmd_state == 1 ) begin
-                // need a cycle to read
-                nb1414m4_cmd_state <= 2;
-            end else if ( nb1414m4_cmd_state == 2 ) begin    
-                if ( nb1414m4_credits == 0 ) begin
-                    // insert coin
-                    nb1414m4_cmd_addr  <= 14'h001 ;
-                    nb1414m4_cmd_src   <= 14'h003 ;
-                    nb1414m4_dma_size  <= 14'h010 ;
-                    nb1414m4_erase     <= nb1414m4_frame[4];
-                    nb1414m4_cmd_state <=   8'h80 ;
-                    nb1414m4_next_cmd  <=   8'h03 ;
-                end else begin
-                    // press start
-                    nb1414m4_cmd_addr  <= 14'h049 ;
-                    nb1414m4_cmd_src   <= 14'h04b ;
-                    nb1414m4_dma_size  <= 14'h018 ;
-                    nb1414m4_erase     <= 0;
-                    nb1414m4_cmd_state <=   8'h80 ;
-                    nb1414m4_next_cmd  <=   8'h03 ;
-                end
-            end else if ( nb1414m4_cmd_state == 8'h03 ) begin                
-                // credit
-                nb1414m4_cmd_addr  <= 14'h023 ;
-                nb1414m4_cmd_src   <= 14'h025 ;
-                nb1414m4_dma_size  <= 14'h010 ;
-                nb1414m4_erase     <= 0;
-                nb1414m4_cmd_state <=   8'h80 ;
-                nb1414m4_next_cmd  <=   8'h04 ;
-            end else if ( nb1414m4_cmd_state == 8'h04 ) begin                
-                // default - skip to next if no credits?
-                nb1414m4_cmd_state <=   8'h05 ;
-                if ( nb1414m4_credits == 1 ) begin
-                    // press 1 player
-                    nb1414m4_cmd_addr  <= 14'h07b ;
-                    nb1414m4_cmd_src   <= 14'h07d ;
-                    nb1414m4_dma_size  <= 14'h018 ;
-                    nb1414m4_erase     <= nb1414m4_frame[4];
-                    nb1414m4_cmd_state <=   8'h80 ;
-                    nb1414m4_next_cmd  <=   8'h05 ;
-                end else if ( nb1414m4_credits > 1 ) begin
-                    // press 1 or 2 players
-                    nb1414m4_cmd_addr  <= 14'h0ad ;
-                    nb1414m4_cmd_src   <= 14'h0af ;
-                    nb1414m4_dma_size  <= 14'h018 ;
-                    nb1414m4_erase     <= nb1414m4_frame[4];
-                    nb1414m4_cmd_state <=   8'h80 ;
-                    nb1414m4_next_cmd  <=   8'h05 ;
-                end
-            end else if ( nb1414m4_cmd_state == 8'h05 ) begin                                    
-                    nb1414m4_cmd_addr  <= 14'h045 ;
-                    nb1414m4_cmd_src   <= 14'h045 ;
-                    nb1414m4_dma_size  <= 14'h002 ;
-                    nb1414m4_use_buffer <= 1;
-                    nb1414m4_buffer[0] <= ( nb1414m4_credits[7:4] == 0 ) ? 8'h20 : { 4'h3, nb1414m4_credits[7:4] };
-                    nb1414m4_buffer[1] <= { 4'h3, nb1414m4_credits[3:0] };
-                    nb1414m4_erase     <= 0;
-                    nb1414m4_cmd_state <=   8'h80 ;
-                    nb1414m4_next_cmd  <=   8'hff ;  // done
-
-//                    nb1414m4_cmd_state <=   8'h06 ;
-            end
-            
-        end else if ( nb1414m4_cmd[15:8] == 8'h06 ) begin
-            // service mode
-        end else if ( nb1414m4_cmd[15:8] == 8'h0e ) begin
-            // gameplay
-            if ( nb1414m4_cmd_state == 0 ) begin
-                // read credits
-                nb1414m4_cmd_state <= 1;
-                nb1414m4_use_buffer <= 0;
-
-                // setup read for high byte of destination
-                // mcu_cmd & 0x87
-                // nb1414m4_address[13:0] <= 14'h00f ;
-            end else if ( nb1414m4_cmd_state == 1 ) begin
-                // need a cycle to read
-                nb1414m4_cmd_state <= 2;
-            end else if ( nb1414m4_cmd_state == 2 ) begin    
-                // p1 score
-                nb1414m4_cmd_addr  <= 14'h10d ;
-                nb1414m4_cmd_src   <= 14'h107 ;
-                nb1414m4_dma_size  <= 14'h008 ;
-                nb1414m4_use_buffer <= 1;
-                nb1414m4_erase     <= 0;
-                nb1414m4_cmd_state <=   8'h80 ;
-                nb1414m4_next_cmd  <=   8'h03 ;
-                
-                nb1414m4_buffer[0] <= { (nb1414m4_p1[23:20] == 0 ) ? 4'h2 : 4'h3, nb1414m4_p1[23:20] };
-                nb1414m4_buffer[1] <= { (nb1414m4_p1[23:16] == 0 ) ? 4'h2 : 4'h3, nb1414m4_p1[19:16] };
-                nb1414m4_buffer[2] <= { (nb1414m4_p1[23:12] == 0 ) ? 4'h2 : 4'h3, nb1414m4_p1[15:12] };
-                nb1414m4_buffer[3] <= { (nb1414m4_p1[23:8]  == 0 ) ? 4'h2 : 4'h3, nb1414m4_p1[11:8] };
-                nb1414m4_buffer[4] <= { (nb1414m4_p1[23:4]  == 0 ) ? 4'h2 : 4'h3, nb1414m4_p1[7:4] };
-                nb1414m4_buffer[5] <= { (nb1414m4_p1[23:0]  == 0 ) ? 4'h2 : 4'h3, nb1414m4_p1[3:0] };
-                nb1414m4_buffer[6] <=   (nb1414m4_p1[23:0]  == 0 ) ? 8'h20 : 8'h30;
-                nb1414m4_buffer[7] <= 8'h30;
-                
-            end else if ( nb1414m4_cmd_state == 3 ) begin    
-                // high score
-                nb1414m4_cmd_addr  <= 14'h0df ;
-                nb1414m4_cmd_src   <= 14'h0e1 ;
-                nb1414m4_dma_size  <= 14'h008 ;
-                nb1414m4_erase     <= 0;
-                nb1414m4_cmd_state <=   8'h80 ;
-                nb1414m4_next_cmd  <=   8'h04 ;
-            end else if ( nb1414m4_cmd_state == 4 )  begin    
-                // p1 message
-                nb1414m4_cmd_addr  <= 14'h0fb ;
-                nb1414m4_cmd_src   <= 14'h0fd ;
-                nb1414m4_dma_size  <= 14'h008 ;
-                nb1414m4_erase     <= ~nb1414m4_cmd[0] ;
-                nb1414m4_cmd_state <=   8'h80 ;
-                nb1414m4_next_cmd  <=   8'h05 ;
-            end else if ( nb1414m4_cmd_state == 5 ) begin    
-                if ( nb1414m4_cmd[7] == 1 ) begin
-                    // p2 message
-                    nb1414m4_cmd_addr  <= 14'h117 ;
-                    nb1414m4_cmd_src   <= 14'h119 ;
-                    nb1414m4_dma_size  <= 14'h008 ;
-                    nb1414m4_erase     <= ~nb1414m4_cmd[1] ;
-                    nb1414m4_cmd_state <=   8'h80 ;
-                    nb1414m4_next_cmd  <=   8'h06 ;
-                end else begin
-                    nb1414m4_cmd_state <=   8'h07 ;
-                end
-            end else if ( nb1414m4_cmd_state == 8'h06 ) begin    
-                // p2 score
-                nb1414m4_cmd_addr  <= 14'h129 ;
-                nb1414m4_cmd_src   <= 14'h123 ;
-                nb1414m4_dma_size  <= 14'h008 ;
-                nb1414m4_use_buffer <= 1;
-                nb1414m4_erase     <= 0;
-                nb1414m4_cmd_state <=   8'h80 ;
-                nb1414m4_next_cmd  <=   8'h07 ;
-                
-                nb1414m4_buffer[0] <= { (nb1414m4_p2[23:20] == 0 ) ? 4'h2 : 4'h3, nb1414m4_p2[23:20] };
-                nb1414m4_buffer[1] <= { (nb1414m4_p2[23:16] == 0 ) ? 4'h2 : 4'h3, nb1414m4_p2[19:16] };
-                nb1414m4_buffer[2] <= { (nb1414m4_p2[23:12] == 0 ) ? 4'h2 : 4'h3, nb1414m4_p2[15:12] };
-                nb1414m4_buffer[3] <= { (nb1414m4_p2[23:8]  == 0 ) ? 4'h2 : 4'h3, nb1414m4_p2[11:8] };
-                nb1414m4_buffer[4] <= { (nb1414m4_p2[23:4]  == 0 ) ? 4'h2 : 4'h3, nb1414m4_p2[7:4] };
-                nb1414m4_buffer[5] <= { (nb1414m4_p2[23:0]  == 0 ) ? 4'h2 : 4'h3, nb1414m4_p2[3:0] };
-                nb1414m4_buffer[6] <=   (nb1414m4_p2[23:0]  == 0 ) ? 8'h20 : 8'h30;
-                nb1414m4_buffer[7] <= 8'h30;
-            end else if ( nb1414m4_cmd_state == 8'h07 ) begin  
-                if ( nb1414m4_cmd[6] == 1 ) begin
-                    // game over man
-                    nb1414m4_cmd_addr  <= 14'h133 ;
-                    nb1414m4_cmd_src   <= 14'h135 ;
-                    nb1414m4_dma_size  <= 14'h010 ;
-                    nb1414m4_erase     <= 0;
-                    nb1414m4_cmd_state <=   8'h80 ;
-                    nb1414m4_next_cmd  <=   8'hff ;
-                end else begin
-                    nb1414m4_cmd_state <=   8'hff ;
-                end
-            end
-        end
-        
-        // show message
-        if ( nb1414m4_cmd_state == 8'h80 ) begin
-            nb1414m4_cmd_state <= 8'h81;
-            // setup read for high byte of destination
-            nb1414m4_address[13:0] <= nb1414m4_cmd_addr ;
-        end else if ( nb1414m4_cmd_state == 8'h81 ) begin
-            // need a cycle to read
-            nb1414m4_cmd_state <= 8'h82;
-        end else if ( nb1414m4_cmd_state == 8'h82 ) begin
-            // latch in high byte of source
-            nb1414m4_dst[13:8] <= nb1414m4_dout[5:0];
-            // setup read for low byte of destination
-            nb1414m4_address[13:0] <= nb1414m4_cmd_addr + 1 ;
-            nb1414m4_cmd_state <= 8'h83;
-        end else if ( nb1414m4_cmd_state == 8'h83 ) begin
-            // need a cycle to read
-            nb1414m4_cmd_state <= 8'h84;
-        end else if ( nb1414m4_cmd_state == 8'h84 ) begin
-            nb1414m4_src <= nb1414m4_cmd_src;
-            // latch in low byte of source
-            nb1414m4_dst[7:0] <= nb1414m4_dout[7:0];
-            // start dma
-            nb1414m4_idx <= 0;
-            nb1414m4_cmd_state <= 8'h85;
-            // start a transfer
-            nb1414m4_dma_state <= 4'h1;
-        end else if ( nb1414m4_cmd_state == 8'h85 ) begin
-            // wait until transfer is done
-            if ( nb1414m4_dma_state == 4'hf ) begin
-                nb1414m4_cmd_state <= nb1414m4_next_cmd ;
-            end                
-        end 
-        
-        // DMA transfer
-        if ( nb1414m4_dma_state == 4'h1 ) begin 
-            nb1414m4_dst_attr <= nb1414m4_dst + 14'h400;
-            nb1414m4_dma_state <= 4'h2;
-            nb1414m4_idx <= 0;
-        end else if ( nb1414m4_dma_state == 4'h2 ) begin        
-            // start transfer
-            nb1414m4_address <= nb1414m4_src + nb1414m4_idx;
-            nb1414m4_wr <= 0;
-            nb1414m4_dma_state <= 4'h3;
-        end else if ( nb1414m4_dma_state == 4'h3 ) begin
-            // read takes a cycle
-            nb1414m4_dma_state <= 4'h4;
-        end else if ( nb1414m4_dma_state == 4'h4 ) begin
-            if ( nb1414m4_use_buffer == 1 ) begin
-                nb1414m4_din <= nb1414m4_buffer[nb1414m4_idx];
-            end else if ( nb1414m4_erase == 0 ) begin
-                nb1414m4_din <= nb1414m4_dout;
-            end else begin
-                nb1414m4_din <= 8'h20;
-            end
-            
-            // address is valid.  clock in the read
-            nb1414m4_dma_state <= 4'h5;
-            // setup a write.  the data will be valid in the next clock
-            // writes to shared ram at ofset nb1414m4_dst
-            if ( nb1414m4_dst > 18 ) begin
-                // only write if not in the command buffer
-                nb1414m4_wr <= 1;
-            end
-        end else if ( nb1414m4_dma_state == 4'h5 ) begin
-            nb1414m4_wr <= 0;
-            // source data is valid.  write 
-            // disable write
-            // first 0x400 is char data, second 0x400 is attributes
-            if ( nb1414m4_idx < (nb1414m4_dma_size-1) ) begin 
-                if ( nb1414m4_dst > 18 ) begin
-                    nb1414m4_wr <= 1;
-                end
-
-                nb1414m4_idx <= nb1414m4_idx + 1;
-                nb1414m4_dst <= nb1414m4_dst + 1;
-
-                nb1414m4_dma_state <= 4'h2;
-            end else begin
-                // done
-                nb1414m4_idx <= 0;
-                // start attributes
-                nb1414m4_dst <= nb1414m4_dst_attr;
-                nb1414m4_dma_state <= 4'h6;
-            end
-        end else if ( nb1414m4_dma_state == 4'h6 ) begin 
-            // start attribute transfer
-            if ( nb1414m4_erase == 0 ) begin
-                nb1414m4_address <= nb1414m4_src + nb1414m4_dma_size + nb1414m4_idx;
-            end else begin
-                nb1414m4_address <= 14'h013;
-            end
-            nb1414m4_wr <= 0;
-            nb1414m4_dma_state <= 4'h7;
-        end else if ( nb1414m4_dma_state == 4'h7 ) begin
-            // read takes a cycle
-            nb1414m4_dma_state <= 4'h8;
-        end else if ( nb1414m4_dma_state == 4'h8 ) begin
-            nb1414m4_din <= nb1414m4_dout;
-            
-            // address is valid.  clock in the read
-            nb1414m4_dma_state <= 4'h9;
-            // setup a write.  the data will be valid in the next clock
-            // writes to shared ram at ofset nb1414m4_dst
-            nb1414m4_wr <= 1;
-        end else if ( nb1414m4_dma_state == 4'h9 ) begin
-            nb1414m4_wr <= 0;
-            // source data is valid.  write 
-            // disable write
-            // first 0x400 is char data, second 0x400 is attributes
-            if ( nb1414m4_idx < (nb1414m4_dma_size-1) ) begin 
-
-                nb1414m4_idx <= nb1414m4_idx + 1;
-                nb1414m4_dst <= nb1414m4_dst + 1;
-
-                nb1414m4_dma_state <= 4'h6;
-            end else begin
-                // done
-                nb1414m4_wr <= 0;
-                nb1414m4_use_buffer <= 0;
-                nb1414m4_dma_state <= 4'hf;
-            end
-            
-        end 
-        
-        // fill
-        if ( nb1414m4_cmd_state == 8'h90 ) begin 
-            nb1414m4_wr <= 0;
-            nb1414m4_dst <= 0;
-            nb1414m4_idx <= 8'h0;
-            nb1414m4_address[13:0] <= nb1414m4_src ;
-            nb1414m4_cmd_state <= 8'h91;
-        end else if ( nb1414m4_cmd_state == 8'h91 ) begin
-            // need a cycle to read
-            nb1414m4_cmd_state <= 8'h92;
-        end else if ( nb1414m4_cmd_state == 8'h92 ) begin
-            nb1414m4_tile <= nb1414m4_dout;
-            nb1414m4_address[13:0] <= nb1414m4_src + 1 ;
-            nb1414m4_cmd_state <= 8'h93;
-        end else if ( nb1414m4_cmd_state == 8'h93 ) begin            
-            nb1414m4_cmd_state <= 8'h94;
-        end else if ( nb1414m4_cmd_state == 8'h94 ) begin
-            nb1414m4_pal <= nb1414m4_dout;
-            nb1414m4_cmd_state <= 8'h95;
-            nb1414m4_din <= nb1414m4_tile;
-            if ( nb1414m4_dst > 18 ) begin
-                nb1414m4_wr <= 1;
-            end
-        end else if ( nb1414m4_cmd_state == 8'h95 ) begin
-            nb1414m4_wr <= 0;
-            if ( nb1414m4_idx < 14'h7ff ) begin
-                if ( nb1414m4_dst > 18 ) begin
-                    nb1414m4_wr <= 1;
-                end
-
-                // increment write pos
-                nb1414m4_dst <= nb1414m4_dst + 1;
-                // increment count
-                nb1414m4_idx <= nb1414m4_idx + 1;
-                if ( nb1414m4_idx == 14'h400 ) begin
-                    // switch to writing the txt pal value
-                    nb1414m4_din <= nb1414m4_pal;
-                end
-            end else begin
-                // done
-                nb1414m4_cmd_state <= 8'hff;
-            end
-        end
-        
-        // reset state
-        if ( nb1414m4_cmd_state == 8'hff ) begin
-            nb1414m4_wr <= 0;
-            nb1414m4_cmd_state <= 0;
-            nb1414m4_dma_state <= 0;
-            nb1414m4_erase <= 0 ;
-        end
-    end
-end
+// parameter bytes kept in the save-state misc block (same layout as before)
+wire  [7:0] nb_par_b [18];
+genvar gnb;
+generate for (gnb = 0; gnb < 18; gnb = gnb + 1) begin : g_nbpar
+    assign nb_par_b[gnb] = nb_par[gnb*8 +: 8];
+end endgenerate
+wire [15:0] nb1414m4_cmd     = { nb_par_b[0], nb_par_b[1] };
+wire [23:0] nb1414m4_p1      = { nb_par_b[5], nb_par_b[6], nb_par_b[7] };
+wire [23:0] nb1414m4_p2      = { nb_par_b[8], nb_par_b[9], nb_par_b[10] };
+wire  [7:0] nb1414m4_credits = nb_par_b[15];
+wire  [7:0] nb_scroll_y_l    = nb_par_b[11];
+wire  [7:0] nb_scroll_y_h    = nb_par_b[12];
+wire  [7:0] nb_scroll_x_l    = nb_par_b[13];
+wire  [7:0] nb_scroll_x_h    = nb_par_b[14];
 
 // nb1414m4_dout comes from aux_rom (shared with the bootleg Z80 program, see below).
 
@@ -1211,7 +847,8 @@ always @ (posedge clk_sys) begin
     
     if ( reset == 1 ) begin
         z80_a_irq_n <= 1;
-    end else if ( clk_ym == 1 && snd_run ) begin
+    end else if ( clk_ym == 1 && snd_run && !ss_freeze ) begin
+        // a save state holds the sound CPU: keep its interrupt line as saved until it resumes
         z80_a_irq_n <= 0;
     end 
     
@@ -1288,13 +925,17 @@ always @ (posedge clk_sys) begin
     if ( clk_16M == 1 && cpu_run ) begin
         // 68k writes
         if ( !m68k_rw ) begin
+            // 16-bit registers take each byte lane on its own select (MAME COMBINE_DATA)
             if ( bg_scroll_x_cs == 1) begin
-              bg_scroll_x <= m68k_dout[15:0];
+              if ( !m68k_uds_n ) bg_scroll_x[15:8] <= m68k_dout[15:8];
+              if ( !m68k_lds_n ) bg_scroll_x[7:0]  <= m68k_dout[7:0];
             end else if ( bg_scroll_y_cs == 1) begin
-              bg_scroll_y <= m68k_dout[15:0];
+              if ( !m68k_uds_n ) bg_scroll_y[15:8] <= m68k_dout[15:8];
+              if ( !m68k_lds_n ) bg_scroll_y[7:0]  <= m68k_dout[7:0];
             end else if ( fg_scroll_y_cs == 1 ) begin 
                 if ( pcb == 2 || pcb == 3 ) begin
-                    fg_scroll_y[9:0] <= m68k_dout[9:0];
+                    if ( !m68k_uds_n ) fg_scroll_y[9:8] <= m68k_dout[9:8];
+                    if ( !m68k_lds_n ) fg_scroll_y[7:0] <= m68k_dout[7:0];
                 end else if ( pcb == 6 || pcb == 7 ) begin
                     // legion bootlegs
                     if ( m68k_a[7:0] == 8'h16 ) begin
@@ -1309,7 +950,8 @@ always @ (posedge clk_sys) begin
                 end
             end else if ( fg_scroll_x_cs == 1 ) begin  // && m68k_rw == 0
                 if ( pcb == 2 || pcb == 3) begin
-                    fg_scroll_x[9:0] <= m68k_dout[9:0];
+                    if ( !m68k_uds_n ) fg_scroll_x[9:8] <= m68k_dout[9:8];
+                    if ( !m68k_lds_n ) fg_scroll_x[7:0] <= m68k_dout[7:0];
                 end else if ( pcb == 6 || pcb == 7 ) begin
                     // legion bootlegs
                     
@@ -1329,7 +971,7 @@ always @ (posedge clk_sys) begin
                 end
             end else if ( terrafb_fg_scroll_msb_w == 1 ) begin
                 scroll_msb <= 0;
-            end else if ( sound_latch_cs == 1) begin
+            end else if ( sound_latch_cs == 1 && !m68k_lds_n ) begin
               sound_latch <= {m68k_dout[6:0],1'b1};
             end
         end
@@ -1350,11 +992,15 @@ always @ (posedge clk_sys) begin
          end 
     end
 
+    nb_start      <= 0;
+    nb_frame_tick <= 0;
+
     if ( reset == 1 ) begin
         m68k_ipl0_n  <= 1 ;
         m68k_ipl1_n  <= 1 ;
         int_ack <= 0;
         z80_b_irq_n <= 1;
+        vreg_b14 <= 0;
         flip_screen <= 0;
         bg_enable <= 1;
         fg_enable <= 1;
@@ -1365,33 +1011,22 @@ always @ (posedge clk_sys) begin
 
         vbl_sr <= { vbl_sr[0], vbl };
         
-        if ( nb1414m4_cmd_state == 8'hff ) begin
-            nb1414m4_busy <= 0;
-        end 
-        
-        // only a write to 0x07c00e clears to interrupt line
-        if ( irq_ack_cs == 1 && cpu_run ) begin
+        // only a write to 0x07c00e clears the interrupt line
+        if ( irq_ack_cs == 1 && cpu_run && !m68k_rw && !( m68k_uds_n & m68k_lds_n ) ) begin
             m68k_ipl0_n <= 1 ;
             m68k_ipl1_n <= 1 ;
-        end else if ( irq_z80_cs == 1 && cpu_run ) begin
-            //if (data & 0x4000 && ((m_vreg & 0x4000) == 0)) //0 -> 1 transition
-            //    m_extra->set_input_line(0, HOLD_LINE);
-            
-           
-            if ( has_nb1414m4 == 1 ) begin
-                // nb1414m4
-                if ( m68k_dout[14] == 1 ) begin 
-                    // trigger nb1414m4 command handler
-                    nb1414m4_busy <= 1;
-
+        end else if ( irq_z80_cs == 1 && cpu_run && !m68k_rw && !m68k_uds_n ) begin
+            // video register high byte; bit 14 going 0 -> 1 starts the NB1414M4 or interrupts the bootleg Z80
+            if ( m68k_dout[14] && !vreg_b14 ) begin
+                if ( has_nb1414m4 == 1 ) begin
+                    nb_start <= 1;
                     fg_scroll_x[9:0] <= { nb_scroll_x_h[1:0], nb_scroll_x_l[7:0] };
                     fg_scroll_y[9:0] <= { nb_scroll_y_h[1:0], nb_scroll_y_l[7:0] };
-                end
-            end else begin
-                if ( m68k_dout[14] == 1 ) begin 
+                end else if ( pcb == 8 ) begin
                     z80_b_irq_n <= 0;
                 end
             end
+            vreg_b14 <= m68k_dout[14];
             flip_screen <= m68k_dout[12];
             bg_enable <= m68k_dout[11];
             fg_enable <= m68k_dout[10];
@@ -1419,6 +1054,7 @@ always @ (posedge clk_sys) begin
         if ( vbl_sr == 2'b01 ) begin // rising edge
             // increment frame counter - used for flashing text
             nb1414m4_frame <= nb1414m4_frame + 1;
+            nb_frame_tick  <= 1;
             //  68k vbl interrupt
             if ( pcb == 4 || pcb == 5 || pcb == 6 || pcb == 7 ) begin
                 m68k_ipl1_n <= 0;
@@ -1443,87 +1079,61 @@ always @ (posedge clk_sys) begin
         nb1414m4_frame <= ssm_nb_frame;
         dac1           <= ssm_dac1;
         dac2           <= ssm_dac2;
+        vreg_b14       <= ssm_vreg_b14;
     end
-    // blitter restarts idle
-    if ( ss_restore_reset ) nb1414m4_busy <= 0;
 end
 
-wire has_nb1414m4 = ( pcb < 6 && pcb != 2 ) ;
+reg vreg_b14;   // last written video register bit 14
 
-// shared text ram write arbiter
-reg shared_w;
+// NB1414M4 boards: Terra Force, Kozure, Crazy Climber 2, Legion (not Armed F, Sky Robo or the bootlegs).
+wire has_nb1414m4 = ( pcb == 0 || pcb == 1 || pcb == 4 || pcb == 5 ) ;
+
+// Shared text RAM port A: NB1414M4 writes, then 68K writes, bootleg Z80 writes, and the 68K read address.
+reg        shared_w;
 reg [11:0] shared_addr;
 reg  [7:0] shared_data;
 
-// the text ram will need to be accessible from the 68k, bootleg z80, and nb1414m4
-// need better arbitration
+wire cpu_txt_rd = m68k_txt_ram_cs &  m68k_rw & !m68k_lds_n;
+wire cpu_txt_wr = m68k_txt_ram_cs & !m68k_rw & !m68k_lds_n & cpu_run;
+wire z80b_run   = snd_run;      // the bootleg Z80 pauses with the game and runs to its stop point for a save
 
-// for now hack in scrolling for nb1414m4
-
-reg [7:0] nb_scroll_x_l;
-reg [7:0] nb_scroll_x_h;
-reg [7:0] nb_scroll_y_l;
-reg [7:0] nb_scroll_y_h;
-
-reg txt_ram_valid;
+reg        txt_wr_done;         // this bus cycle's write has reached the RAM
+reg        txt_rd_ok;           // this bus cycle's read byte is captured
+reg  [7:0] txt_rd_data;
+reg [11:0] txt_q_addr;          // address shown on the RAM output
+reg        txt_q_ss;            // ... was a save-state address
 
 always @ (posedge clk_sys) begin
-    if ( reset == 1 ) begin
-        nb1414m4_credits <= 0;
-        nb1414m4_p1 <= 0;
-    end else begin
-        shared_w <= 0;
-        
-        // only 68k can read shared. the z80 is write only
-        if ( clk_16M == 1 && cpu_run && m68k_txt_ram_cs & !m68k_lds_n ) begin
-            shared_addr <= m68k_a[12:1];
-            case ( m68k_a[12:1] )
-                13'h00: nb1414m4_cmd[15:8] <= m68k_dout[7:0];
-                13'h01: nb1414m4_cmd[7:0]  <= m68k_dout[7:0];
-                13'h05: nb1414m4_p1[23:16] <= m68k_dout[7:0];
-                13'h06: nb1414m4_p1[15:8]  <= m68k_dout[7:0];
-                13'h07: nb1414m4_p1[7:0]   <= m68k_dout[7:0];
-                13'h08: nb1414m4_p2[23:16] <= m68k_dout[7:0];
-                13'h09: nb1414m4_p2[15:8]  <= m68k_dout[7:0];
-                13'h0a: nb1414m4_p2[7:0]   <= m68k_dout[7:0];
-                13'h0d: nb_scroll_x_l      <= m68k_dout[7:0];
-                13'h0e: nb_scroll_x_h      <= m68k_dout[7:0];
-                13'h0b: nb_scroll_y_l      <= m68k_dout[7:0];
-                13'h0c: nb_scroll_y_h      <= m68k_dout[7:0];
-            endcase
+    shared_w   <= 0;
+    txt_q_addr <= ssr_txt_addr;
+    txt_q_ss   <= ssr_txt_act;
 
-        end
-        
-        if ( has_nb1414m4 == 1 && nb1414m4_wr == 1 ) begin
-            shared_addr <= nb1414m4_dst;
-            shared_data <= nb1414m4_din;
-            shared_w    <= 1;
-            txt_ram_valid <= 0;
-        end else if ( clk_16M == 1 && cpu_run && !m68k_rw && m68k_txt_ram_cs & !m68k_lds_n ) begin
-            if ( m68k_a[23:0] == 24'h06801e ) begin
-                nb1414m4_credits <= m68k_dout[7:0] ;
-            end
-            shared_data <= m68k_dout[7:0];
-            // let the cpu know the write is done
-            txt_ram_valid <= 1;
-            shared_w <= 1;
-        end else if (clk_4M == 1 && z80_b_ram_txt_cs & ~z80_b_wr_n) begin
-            shared_addr <= z80_b_addr[11:0];
-            shared_data <= z80_b_dout;
-            txt_ram_valid <= 0;
-            shared_w <= 1;
-        end
+    if ( has_nb1414m4 == 1 && nb_wr == 1 ) begin
+        shared_addr <= nb_wr_addr;
+        shared_data <= nb_wr_data;
+        shared_w    <= 1;
+    end else if ( cpu_txt_wr && !txt_wr_done ) begin
+        shared_addr <= m68k_a[12:1];
+        shared_data <= m68k_dout[7:0];
+        shared_w    <= 1;
+        txt_wr_done <= 1;
+    end else if ( clk_4M == 1 && z80_b_ram_txt_cs && ~z80_b_wr_n && z80b_run ) begin
+        shared_addr <= z80_b_addr[11:0];
+        shared_data <= z80_b_dout;
+        shared_w    <= 1;
+    end else if ( cpu_txt_rd ) begin
+        shared_addr <= m68k_a[12:1];
+    end
 
-        if ( ss_misc_wr ) begin
-            nb1414m4_credits <= ssm_nb_credits;
-            nb1414m4_p1      <= ssm_nb_p1;
-            nb1414m4_p2      <= ssm_nb_p2;
-            nb1414m4_cmd     <= ssm_nb_cmd;
-            nb_scroll_x_l    <= ssm_nb_sxl;
-            nb_scroll_x_h    <= ssm_nb_sxh;
-            nb_scroll_y_l    <= ssm_nb_syl;
-            nb_scroll_y_h    <= ssm_nb_syh;
-        end
+    // a read completes as soon as the RAM output shows the CPU's address
+    if ( cpu_txt_rd && !txt_rd_ok && !ssr_txt_act && !txt_q_ss && txt_q_addr == m68k_a[12:1] ) begin
+        txt_rd_data <= m68k_txt_attr_ram_dout[7:0];
+        txt_rd_ok   <= 1;
+    end
+
+    if ( !m68k_txt_ram_cs ) begin
+        txt_wr_done <= 0;
+        txt_rd_ok   <= 0;
     end
 end
 
@@ -1650,7 +1260,7 @@ reg fg_enable;
 reg tx_enable;
 reg sp_enable;
 
-wire curr_line;
+reg  curr_line;
 
 wire [9:0] sprite_y_adj = pcb_288 ? 10'd0 : 10'd128 ;
 
@@ -1708,13 +1318,14 @@ always @ (posedge clk_sys) begin
         
         copy_sprite_state <= 7; 
     end else if ( copy_sprite_state == 7 ) begin                
+        // write this entry at the current index (0 .. max_sprites-1)
         sprite_buffer_w <= 1;
         sprite_buffer_din <= {sprite_tile,sprite_x_pos,sprite_y_pos,sprite_colour,sprite_spr_lut, sprite_flip_x,sprite_flip_y,sprite_pri};
-        sprite_buffer_addr <= sprite_buffer_addr + 1;
 
         copy_sprite_state <= 8;
     end else if ( copy_sprite_state == 8 ) begin                
-        sprite_count <= sprite_buffer_addr;
+        sprite_count <= sprite_buffer_addr + 1'd1;
+        sprite_buffer_addr <= sprite_buffer_addr + 1'd1;
         // write is complete
         sprite_buffer_w <= 0;
         // sprite has been buffered.  are we done?
@@ -1808,9 +1419,9 @@ always @ (posedge clk_sys) begin
         end
     end else if (draw_sprite_state == 7) begin                        
         // done. next sprite
-        if ( sprite_buffer_addr < sprite_count ) begin
-            sprite_buffer_addr <= sprite_buffer_addr + 1;
-            draw_sprite_state <= 2;
+        if ( sprite_buffer_addr + 1'd1 < sprite_count ) begin
+            sprite_buffer_addr <= sprite_buffer_addr + 1'd1;
+            draw_sprite_state <= 9;
         end else begin
             // all sprites done
             draw_sprite_state <= 8;
@@ -1820,22 +1431,25 @@ always @ (posedge clk_sys) begin
 //        if ( hc == 0 ) begin
             draw_sprite_state <= 0;
 //        end
+    end else if (draw_sprite_state == 9) begin
+        // the buffer read of the new index lands next clock
+        draw_sprite_state <= 2;
     end
 end
 
 wire [10:0] spr_pal_addr = { sprite_spr_lut, spr_pix };  // [10:0]
 
-wire [3:0] spr_pix ;
+reg  [3:0] spr_pix ;
 always @ (*) begin
     case ( flipped_x[2:0] ) 
-            3'b000: spr_pix <= sprite_data[27:24]  ;
-            3'b001: spr_pix <= sprite_data[31:28]  ;
-            3'b010: spr_pix <= sprite_data[19:16] ;
-            3'b011: spr_pix <= sprite_data[23:20] ;
-            3'b100: spr_pix <= sprite_data[11:8]  ;
-            3'b101: spr_pix <= sprite_data[15:12] ;
-            3'b110: spr_pix <= sprite_data[3:0]   ;
-            3'b111: spr_pix <= sprite_data[7:4]   ;
+            3'b000: spr_pix = sprite_data[27:24]  ;
+            3'b001: spr_pix = sprite_data[31:28]  ;
+            3'b010: spr_pix = sprite_data[19:16] ;
+            3'b011: spr_pix = sprite_data[23:20] ;
+            3'b100: spr_pix = sprite_data[11:8]  ;
+            3'b101: spr_pix = sprite_data[15:12] ;
+            3'b110: spr_pix = sprite_data[3:0]   ;
+            3'b111: spr_pix = sprite_data[7:4]   ;
     endcase  
 end        
         
@@ -1987,8 +1601,8 @@ reg [9:0] fg_scroll_y;
 T80pa z80_b (
     .RESET_n    ( ~(reset | ss_z80_reset) & (pcb == 8) ),  // don't run if no bootleg cpu
     .CLK        ( clk_sys ),
-    .CEN_p      (  clk_4M & ~z80b_hold ),
-    .CEN_n      ( ~clk_4M & ~z80b_hold ),
+    .CEN_p      (  clk_4M & ~z80b_hold & z80b_run ),
+    .CEN_n      ( ~clk_4M & ~z80b_hold & z80b_run ),
     .WAIT_n     ( z80_b_wait_n ), // wait?
     .INT_n      ( z80_b_irq_n ),  // from 68k 7c000
     .NMI_n      ( 1'b1 ),
@@ -2113,11 +1727,17 @@ jtopl #(.OPL_TYPE(2)) opl
     .sample(opl_sample_clk)
 );
 
-always @ * begin
-    // mix audio
-    AUDIO_L <= sample + ($signed({ ~dac1[7], dac1[6:0], 8'b0 }) >>> 1) + ($signed({ ~dac2[7], dac2[6:0], 8'b0 }) >>> 1) ;
-    AUDIO_R <= sample + ($signed({ ~dac1[7], dac1[6:0], 8'b0 }) >>> 1) + ($signed({ ~dac2[7], dac2[6:0], 8'b0 }) >>> 1) ;
-end
+// Mix FM and the two DACs at 18 bits, then clamp to 16 so loud passages saturate instead of wrapping.
+wire signed [17:0] dac1_s  = $signed({ ~dac1[7], dac1[6:0], 8'b0 }) >>> 1;
+wire signed [17:0] dac2_s  = $signed({ ~dac2[7], dac2[6:0], 8'b0 }) >>> 1;
+wire signed [17:0] mix_sum = sample + dac1_s + dac2_s;
+wire signed [15:0] mix_out = ( mix_sum >  18'sd32767 ) ? 16'sh7fff :
+                             ( mix_sum < -18'sd32768 ) ? 16'sh8000 : mix_sum[15:0];
+
+reg signed [15:0] mix_q;
+always @ (posedge clk_sys) mix_q <= mix_out;
+assign AUDIO_L = mix_q;
+assign AUDIO_R = mix_q;
 
 reg [7:0] dac1;
 reg [7:0] dac2;
@@ -2743,6 +2363,7 @@ rom_controller rom_controller
     .ioctl_index(ioctl_index),
     .ioctl_wr(ioctl_wr),
     .ioctl_download(rom_download),   // ROM downloads only
+    .ioctl_wait(ioctl_wait),
 
     // SDRAM interface
     .sdram_addr(sdram_addr),
@@ -2827,23 +2448,28 @@ wire [1:0] ss_slot;
 wire       ss_status_set, ss_info_req;
 wire [7:0] ss_info;
 wire       ss_ui_save, ss_ui_load;
-reg        ss_write = 0, ss_read = 0;
-wire       ss_busy;
+reg        ss_write = 0, ss_read = 0, ss_verify = 0;
+wire       ss_busy, ss_ok;
+reg  [1:0] ss_slot_act;     // slot of the save or load in progress
+reg        ss_save_done;    // a save completed (Autoincrement advances)
 
 memory_stream #(.COUNT(SSIDX_COUNT)) ss_stream (
     .clk( clk_sys ),
     .reset( RESET ),
+    .abort( reset ),                // a game reset cancels a save or load in progress
     .ddr( ddr_ss ),
     .read_req( ssbus.read ),
     .read_data( ssbus.data_out ),
     .data_ack( ssbus.ack ),
     .write_req( ssbus.write ),
     .write_data( ssbus.data ),
-    .start_addr( SS_DDR_BASE + { 8'd0, ss_slot, 22'd0 } ),
+    .start_addr( SS_DDR_BASE + { 8'd0, ss_slot_act, 22'd0 } ),
     .length( 32'h00400000 ),
     .read_start( ss_read ),
     .write_start( ss_write ),
+    .verify_start( ss_verify ),
     .busy( ss_busy ),
+    .ok( ss_ok ),
     .chunk_select( ssbus.select ),
     .chunk_address( ssbus.addr ),
     .query_req( ssbus.query )
@@ -2864,6 +2490,7 @@ savestate_ui #(.INFO_TIMEOUT_BITS(25)) savestate_ui (
     .status_slot   ( status[65:64] ),
     .autoincslot   ( status[66] ),
     .OSD_saveload  ( status[68:67] ),
+    .save_done     ( ss_save_done ),
     .ss_save       ( ss_ui_save ),
     .ss_load       ( ss_ui_load ),
     .ss_info_req   ( ss_info_req ),
@@ -2986,28 +2613,31 @@ auto_save_adaptor #(.N_BITS(212), .SS_IDX(SSIDX_Z80B_REGS)) ssa_z80b_regs (
     .bits_in( z80b_reg ), .bits_out( z80b_dir ), .bits_wr() );
 
 // Board registers
-localparam SSM_BITS = 16+16+10+10+1+8+1+1+1+5+5+8+8+1+8+24+24+16+8+8+8+8;
+// The last 13 bits (vreg bit 14, NB1414M4 state) use the padding of the 13th word, so older saves keep their size.
+localparam SSM_BITS = 16+16+10+10+1+8+1+1+1+5+5+8+8+1+8+24+24+16+8+8+8+8+1+12;
 wire [SSM_BITS-1:0] ss_misc_in = {
     bg_scroll_x, bg_scroll_y, fg_scroll_x, fg_scroll_y, scroll_msb, sound_latch,
     m68k_ipl0_n, m68k_ipl1_n, z80_b_irq_n, flip_screen, bg_enable, fg_enable, sp_enable, tx_enable,
     nb1414m4_frame, dac1, dac2, z80_a_irq_n, nb1414m4_credits, nb1414m4_p1, nb1414m4_p2,
-    nb1414m4_cmd, nb_scroll_x_l, nb_scroll_x_h, nb_scroll_y_l, nb_scroll_y_h };
+    nb1414m4_cmd, nb_scroll_x_l, nb_scroll_x_h, nb_scroll_y_l, nb_scroll_y_h, vreg_b14, nb_ss_out };
 wire [SSM_BITS-1:0] ss_misc_out;
 wire                ss_misc_wr;
 
 wire [15:0] ssm_bg_scroll_x, ssm_bg_scroll_y;
 wire  [9:0] ssm_fg_scroll_x, ssm_fg_scroll_y;
 wire        ssm_scroll_msb, ssm_ipl0_n, ssm_ipl1_n, ssm_z80_b_irq_n, ssm_z80_a_irq_n;
-wire  [7:0] ssm_sound_latch, ssm_dac1, ssm_dac2, ssm_nb_credits;
+wire  [7:0] ssm_sound_latch, ssm_dac1, ssm_dac2, ssm_nb_credits;   // NB1414M4 bytes come back with the text RAM
 wire  [4:0] ssm_layer_en;   // { flip_screen, bg, fg, sp, tx }
 wire  [4:0] ssm_nb_frame;
 wire [23:0] ssm_nb_p1, ssm_nb_p2;
 wire [15:0] ssm_nb_cmd;
 wire  [7:0] ssm_nb_sxl, ssm_nb_sxh, ssm_nb_syl, ssm_nb_syh;
+wire        ssm_vreg_b14;
+wire [11:0] ssm_nb_state;
 assign { ssm_bg_scroll_x, ssm_bg_scroll_y, ssm_fg_scroll_x, ssm_fg_scroll_y, ssm_scroll_msb, ssm_sound_latch,
          ssm_ipl0_n, ssm_ipl1_n, ssm_z80_b_irq_n, ssm_layer_en,
          ssm_nb_frame, ssm_dac1, ssm_dac2, ssm_z80_a_irq_n, ssm_nb_credits, ssm_nb_p1, ssm_nb_p2,
-         ssm_nb_cmd, ssm_nb_sxl, ssm_nb_sxh, ssm_nb_syl, ssm_nb_syh } = ss_misc_out;
+         ssm_nb_cmd, ssm_nb_sxl, ssm_nb_sxh, ssm_nb_syl, ssm_nb_syh, ssm_vreg_b14, ssm_nb_state } = ss_misc_out;
 
 auto_save_adaptor #(.N_BITS(SSM_BITS), .SS_IDX(SSIDX_MISC)) ssa_misc (
     .clk( clk_sys ), .ssbus( ssb[SSIDX_MISC] ),
@@ -3125,7 +2755,8 @@ localparam SST_IDLE       = 4'd0,
            SST_LOAD_DIR   = 4'd8,
            SST_LOAD_MCU   = 4'd9,
            SST_LOAD_RESET = 4'd10,
-           SST_LOAD_RUN   = 4'd11;
+           SST_LOAD_RUN   = 4'd11,
+           SST_LOAD_CHECK = 4'd12;
 
 reg  [3:0] ss_state = SST_IDLE;
 reg        ss_is_load;
@@ -3159,7 +2790,7 @@ z80_ss_hold z80a_ss_hold (
 z80_ss_hold z80b_ss_hold (
     .clk    ( clk_sys ),
     .freeze ( ss_freeze ),
-    .cen_p  ( clk_4M ),
+    .cen_p  ( clk_4M & z80b_run ),
     .m1_n   ( M1_b_n ),
     .mreq_n ( MREQ_b_n ),
     .halt_n ( HALT_b_n ),
@@ -3191,6 +2822,8 @@ wire ss_all_frozen = z80a_hold &
 always @(posedge clk_sys) begin
     ss_write       <= 1'b0;
     ss_read        <= 1'b0;
+    ss_verify      <= 1'b0;
+    ss_save_done   <= 1'b0;
     opl_rp_start   <= 1'b0;
     ss_z80_dirset  <= 1'b0;
     ss_timer       <= ss_timer + 24'd1;
@@ -3201,8 +2834,9 @@ always @(posedge clk_sys) begin
         SST_IDLE: begin
             ss_timer <= 24'd0;
             if (ss_ui_save | ss_ui_load) begin
-                ss_is_load <= ss_ui_load;
-                ss_state   <= SST_FREEZE;
+                ss_is_load  <= ss_ui_load;
+                ss_slot_act <= ss_slot;
+                ss_state    <= SST_FREEZE;
             end
         end
 
@@ -3210,8 +2844,9 @@ always @(posedge clk_sys) begin
             if (ss_all_frozen) begin
                 ss_timer <= 24'd0;
                 if (ss_is_load) begin
-                    ss_read  <= 1'b1;
-                    ss_state <= SST_LOAD_READ;
+                    // check the whole slot before anything is changed
+                    ss_verify <= 1'b1;
+                    ss_state  <= SST_LOAD_CHECK;
                 end else begin
                     ss_state <= SST_SAVE_IRQ;
                 end
@@ -3234,13 +2869,26 @@ always @(posedge clk_sys) begin
             end
         end
         SST_SAVE_WRITE: begin
-            if (!ss_write && !ss_busy) ss_state <= SST_SAVE_EXIT;
+            if (!ss_write && !ss_busy) begin
+                ss_save_done <= ss_ok;
+                ss_state     <= SST_SAVE_EXIT;
+            end
         end
         SST_SAVE_EXIT: begin
             if (ss_returned) ss_state <= SST_IDLE;
         end
 
         // restore
+        SST_LOAD_CHECK: begin
+            if (!ss_verify && !ss_busy) begin
+                if (ss_ok) begin
+                    ss_read  <= 1'b1;
+                    ss_state <= SST_LOAD_READ;
+                end else begin
+                    ss_state <= SST_IDLE;     // empty, short or foreign slot: keep running as before
+                end
+            end
+        end
         SST_LOAD_READ: begin
             if (!ss_read && !ss_busy) begin
                 opl_rp_start <= 1'b1;

@@ -21,7 +21,8 @@ module ss_ram_port #(
     input        [WIDTH-1:0]   q
 );
 
-assign ss_active = ssbus.access(SS_IDX);
+// ssbus.access() spelled out so a continuous assign sees the bus signals change (simulators)
+assign ss_active = ( ssbus.select == SS_IDX[7:0] ) & ~ssbus.query & ( ssbus.read | ssbus.write );
 assign addr_out  = ss_active ? ssbus.addr[WIDTHAD-1:0] : addr_in;
 assign data_out  = ss_active ? ssbus.data[WIDTH-1:0]   : data_in;
 assign we_out    = ss_active ? {(WIDTH/8){ssbus.write}} : we_in;
@@ -67,7 +68,7 @@ module opl_shadow #(
 reg [7:0]   regs [256];
 reg [255:0] written = '0;            // entry written since the game reset
 
-wire       ss_acc = ssbus.access(SS_IDX);
+wire       ss_acc = ( ssbus.select == SS_IDX[7:0] ) & ~ssbus.query & ( ssbus.read | ssbus.write );
 wire [8:0] ss_a   = ssbus.addr[8:0];
 
 always @(posedge clk) begin

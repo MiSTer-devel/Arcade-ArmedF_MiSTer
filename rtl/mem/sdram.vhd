@@ -36,6 +36,7 @@
 -- 2026-11-24 ArmedFMD: one DQ input register and registered A/BA/DQ/OE/CKE outputs, so all of them can
 -- sit in the IOE (sys.tcl sets FAST_INPUT/OUTPUT/OUTPUT_ENABLE_REGISTER). Same cycle timing at the pins
 -- and the same read latency (the second word goes out straight from the input register in the valid cycle).
+-- 2026-11-24 ArmedFMD: refresh counter held at 0 until start-up completes.
 
 library ieee;
 use ieee.std_logic_1164.all;
@@ -365,7 +366,8 @@ begin
     if reset = '1' then
       refresh_counter <= 0;
     elsif rising_edge(clk) then
-      if state = REFRESH and wait_counter = 0 then
+      if state = INIT or state = MODE or (state = REFRESH and wait_counter = 0) then
+        -- held at 0 until start-up completes (the power-up wait is longer than the counter's range)
         refresh_counter <= 0;
       else
         refresh_counter <= refresh_counter + 1;

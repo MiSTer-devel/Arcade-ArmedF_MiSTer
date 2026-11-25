@@ -1,5 +1,6 @@
 // From MiSTer-devel/Arcade-TaitoF2_MiSTer @ 9438df98f1ea826c5398db43587992def0124603 (rtl/savestates.sv), Martin Donlon, GPL-2.0+.
-// ArmedFMD: added 'import system_consts::*;' (SS_DDR_BASE) - otherwise unmodified.
+// ArmedFMD: added 'import system_consts::*;' (SS_DDR_BASE); auto_save_adaptor saves zeros in its padding
+// bits and in the extra word past the end, and drives bits_wr as a reg.
 import system_consts::*;
 interface ssbus_if();
     logic [63:0] data;
@@ -101,17 +102,18 @@ module auto_save_adaptor #(parameter N_BITS=16, SS_IDX=-1)(
 
     input [N_BITS-1:0] bits_in,
     output [N_BITS-1:0] bits_out,
-    output bits_wr
+    output reg bits_wr
 );
+
+localparam N_WORDS = (N_BITS + 15) / 16;
 
 reg [(N_WORDS * 16) - 1:0] storage;
 reg [(N_WORDS * 16) - 1:0] storage1;
 
 assign bits_out = storage[N_BITS-1:0];
 
-localparam N_WORDS = (N_BITS + 15) / 16;
-
 always @(posedge clk) begin
+    storage1 <= '0;
     storage1[N_BITS-1:0] <= bits_in;
     bits_wr <= 0;
     ssbus.setup(SS_IDX, N_WORDS + 1, 1); // FIXME do 64-bit writes once verified
@@ -125,7 +127,7 @@ always @(posedge clk) begin
             end
             ssbus.write_ack(SS_IDX);
         end else if (ssbus.read) begin
-            ssbus.read_response(SS_IDX, {48'd0, storage1[ ssbus.addr * 16 +: 16 ] } );
+            ssbus.read_response(SS_IDX, {48'd0, ( ssbus.addr < N_WORDS ) ? storage1[ ssbus.addr * 16 +: 16 ] : 16'd0 } );
         end
     end
 

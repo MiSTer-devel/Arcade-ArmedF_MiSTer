@@ -72,7 +72,7 @@
     <part name="12.bin" crc="5ddf18f2"/>
     <part repeat="0x4000">FF</part>
 
-    <!-- extra - starts at 0x160000 -->
+    <!-- unused - starts at 0x160000 -->
     <part repeat="0x10000">FF</part>
 
     <!-- mcu - starts at 0x170000 -->

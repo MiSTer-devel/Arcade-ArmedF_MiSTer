@@ -1,3 +1,4 @@
+// 2026-11-24 ArmedFMD: download words are held with their address until the SDRAM acks (ioctl_wait).
 
 `default_nettype none
 
@@ -36,6 +37,7 @@ module rom_controller
     input [15:0] ioctl_index,
     input ioctl_wr,
     input ioctl_download,
+    output ioctl_wait,      // a packed word is still waiting for the SDRAM
 
     // SDRAM interface
     output reg [22:0] sdram_addr,
@@ -84,23 +86,39 @@ reg [22:0] sound_rom_ctrl_addr;
 // download wires
 reg [22:0] download_addr;
 reg [31:0] download_data;
-reg download_req;
 
 // control wires
 reg ctrl_req;
 
-// The SDRAM controller has a 32-bit interface, so we need to buffer the
-// bytes received from the IOCTL interface in order to write 32-bit words to
-// the SDRAM. 
-download_buffer #(.SIZE(4) ) download_buffer
-(
-    .clk(clk),
-    .reset(~ioctl_download | ~sdram_we),
-    .din(ioctl_data),
-    .dout(download_data),
-    .we(ioctl_download & ioctl_wr),
-    .valid(download_req)
-);
+// The SDRAM controller has a 32-bit interface: pack the IOCTL bytes into big-endian words, and hold
+// each completed word and its address until the SDRAM accepts it (ioctl_wait stalls the HPS meanwhile).
+wire        dl_we = ioctl_download & ioctl_wr & ( ioctl_index == 0 );
+reg  [23:0] dl_bytes;
+reg         dl_pending;
+
+always @ (posedge clk) begin
+    if ( !ioctl_download ) begin
+        dl_pending <= 0;
+    end else if ( dl_pending && sdram_ack ) begin
+        // the controller latched address and data on the edge before ack
+        dl_pending <= 0;
+    end
+
+    if ( dl_we ) begin
+        case ( ioctl_addr[1:0] )
+            2'd0: dl_bytes[23:16] <= ioctl_data;
+            2'd1: dl_bytes[15:8]  <= ioctl_data;
+            2'd2: dl_bytes[7:0]   <= ioctl_data;
+            2'd3: begin
+                download_data <= { dl_bytes, ioctl_data };
+                download_addr <= ioctl_addr[24:2];
+                dl_pending    <= 1;
+            end
+        endcase
+    end
+end
+
+assign ioctl_wait = dl_pending;
 
 segment 
 #(
@@ -165,6 +183,8 @@ segment
     .rom_data(sound_rom_data)
 );
 
+reg sdram_valid_reg;
+
 // latch the next ROM
 always @ (posedge clk, posedge reset) begin
     if ( reset == 1 ) begin
@@ -188,8 +208,6 @@ always @ (posedge clk, posedge reset) begin
         sdram_valid_reg <= sdram_valid;
     end
 end
-
-reg sdram_valid_reg;
 
 // select cpu data input based on what is active
 assign prog_rom_data_valid    = prog_rom_cs   &  ( prog_rom_ctrl_hit    | (pending_rom == PROG_ROM    ?  sdram_valid  : 0) ) & ~reset;
@@ -249,14 +267,10 @@ always @ (*) begin
     // sdram_data <= download_addr;  poor man's testbench
 
     // set SDRAM request
-    sdram_req <= (ioctl_download & download_req) | (!ioctl_download & ctrl_req);
+    sdram_req <= (ioctl_download & dl_pending) | (!ioctl_download & ctrl_req);
 
     // enable writing to the SDRAM when downloading ROM data
     sdram_we <= ioctl_download & ( ioctl_index == 0 );
-
-    // we need to divide the address by four, because we're converting from
-    // a 8-bit IOCTL address to a 32-bit SDRAM address
-    download_addr <= ioctl_addr[24:2];
 end
 
 endmodule 

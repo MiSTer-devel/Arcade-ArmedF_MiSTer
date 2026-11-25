@@ -85,3 +85,4 @@ set_global_assignment -name VERILOG_FILE rtl/chip_select.v
 set_global_assignment -name VERILOG_FILE rtl/rom_controller.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/i8751.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/hiscore.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/nb1414m4.sv

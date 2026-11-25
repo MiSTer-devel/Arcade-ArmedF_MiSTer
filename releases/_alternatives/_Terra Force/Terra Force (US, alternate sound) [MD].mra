@@ -66,7 +66,7 @@
     <!-- audiocpu - starts at 0x150000 -->
     <part name="11.17k" crc="d4d60a51"/>
 
-    <!-- extra - starts at 0x160000 -->
+    <!-- unused - starts at 0x160000 -->
     <part repeat="0x10000">FF</part>
 
     <!-- mcu - starts at 0x170000 -->

@@ -1,6 +1,8 @@
 // From MiSTer-devel/Arcade-TaitoF2_MiSTer @ 9438df98f1ea826c5398db43587992def0124603 (rtl/savestate_ui.sv), Martin Donlon, GPL-2.0+.
 // ArmedFMD: keyboard limited to F1 = restore / Alt+F1 = save on the current
-// slot (F2/F3/F7-F10 are used by the core); otherwise unmodified.
+// slot (F2/F3/F7-F10 are used by the core); Autoincrement moves to the next slot
+// only when save_done reports a completed save (it used to move at the request,
+// so the save went to the following slot).
 module savestate_ui #(parameter INFO_TIMEOUT_BITS)
 (
     input            clk,
@@ -17,6 +19,7 @@ module savestate_ui #(parameter INFO_TIMEOUT_BITS)
     input      [1:0] status_slot,
     input            autoincslot,
     input      [1:0] OSD_saveload,
+    input            save_done,
     output reg       ss_save,
     output reg       ss_load,
     output reg       ss_info_req,
@@ -102,10 +105,6 @@ always @(posedge clk) begin
             if (joyDown & ~lastDown) begin
                 ss_save     <= 1'b1;
                 InfoWaitcnt <= 25'b0;
-            if (autoincslot) begin
-                ss_base      <= ss_base + 1'd1;
-                statusUpdate <= 1'b1;
-            end
             end
             // load
             if (joyUp & ~lastUp) begin
@@ -118,12 +117,11 @@ always @(posedge clk) begin
         
         // OSD
         old_st <= OSD_saveload;
-        if(~old_st[0] && OSD_saveload[0]) begin
-            ss_save <= 1'b1;
-            if (autoincslot) begin
-                ss_base      <= ss_base + 1'd1;
-                statusUpdate <= 1'b1;
-            end
+        if(~old_st[0] && OSD_saveload[0]) ss_save <= 1'b1;
+
+        if (save_done && autoincslot) begin
+            ss_base      <= ss_base + 1'd1;
+            statusUpdate <= 1'b1;
         end
 
         if(~old_st[1] && OSD_saveload[1]) ss_load <= 1'b1;

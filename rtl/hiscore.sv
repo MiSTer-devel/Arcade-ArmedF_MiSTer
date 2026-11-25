@@ -84,9 +84,11 @@ always @(posedge clk) begin
     ioctl_din <= buffer[ioctl_addr[BUF_AW-1:0]];
 end
 
+// The buffer holds tables to restore after a score file loads, or once this session has exported them.
+reg dump_done;
 always @(posedge clk) begin
     if (ioctl_download && ioctl_index == 0 && ioctl_addr == 0 && ioctl_wr) have_data <= 1'b0;
-    if (data_wr) have_data <= 1'b1;
+    if (data_wr || dump_done) have_data <= 1'b1;
 end
 
 // Sequencer.
@@ -121,6 +123,7 @@ always @(posedge clk) begin
     ram_we <= 1'b0;
     buf_we <= 1'b0;
     ioctl_upload_req <= 1'b0;
+    dump_done <= 1'b0;
 
     if (reset || !present) begin
         state  <= S_DELAY;
@@ -243,6 +246,7 @@ always @(posedge clk) begin
         end
         S_DUMP_DONE: begin
             ioctl_upload_req <= 1'b1;
+            dump_done        <= 1'b1;
             state            <= S_READY;
         end
 

@@ -26,7 +26,7 @@
 
   <buttons names="Beam Cannon,Hyper Missile,-,-,Start,Coin,Pause,-,-,Save/Load" default="A,B,Start,Select,R,L"/>
 
-  <rom index="0" zip="terrafjb.zip|terraf.zip" md5="2b23cc988dd1077f7a7cbacbec993125">
+  <rom index="0" zip="terrafjb.zip|terraf.zip" md5="2d4d1b2ad7abf5982e677028cf9c26da">
     <!-- maincpu - starts at 0x0 -->
     <interleave output="16">
       <part name="tfj-8.bin" crc="b11a6fa7" map="01"/>
@@ -66,15 +66,16 @@
     <!-- audiocpu - starts at 0x150000 -->
     <part name="tf-001.17k" crc="eb6b4138"/>
 
-    <!-- extra - starts at 0x160000 -->
+    <!-- extra (bootleg Z80) for older cores - starts at 0x160000 -->
     <part name="tfb-10.bin" crc="3f9aa367"/>
     <part repeat="0xc000">FF</part>
 
     <!-- mcu - starts at 0x170000 -->
     <part repeat="0x10000">FF</part>
 
-    <!-- nb1414m4 - starts at 0x180000 -->
-    <part repeat="0x10000">FF</part>
+    <!-- extra (bootleg Z80, shares the nb1414m4 slot) - starts at 0x180000 -->
+    <part name="tfb-10.bin" crc="3f9aa367"/>
+    <part repeat="0xc000">FF</part>
 
     <!-- proms - starts at 0x190000 -->
     <part name="n82s129an.11j" crc="81244757"/>

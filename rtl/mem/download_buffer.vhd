@@ -33,6 +33,8 @@
 -- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 -- SOFTWARE.
 
+-- 2026-11-24 ArmedFMD: the byte counter wraps explicitly after a full word.
+
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -83,8 +85,12 @@ begin
         -- write the word to the output data bus
         dout((SIZE-counter)*8-1 downto (SIZE-counter-1)*8) <= din;
 
-        -- increment the counter
-        counter <= counter + 1;
+        -- increment the counter, wrapping after a full word
+        if counter = SIZE-1 then
+          counter <= 0;
+        else
+          counter <= counter + 1;
+        end if;
 
         -- flush the buffer if it is full
         if counter = SIZE-1 then
