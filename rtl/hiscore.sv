@@ -69,8 +69,8 @@ end
 
 assign present = (n_entries != 0);
 
-// Table buffer.
-reg  [7:0] buffer [1 << BUF_AW];
+// Table buffer (MLAB: 256 bytes would waste two M10K blocks, one per read port).
+(* ramstyle = "MLAB" *) reg  [7:0] buffer [1 << BUF_AW];
 reg        have_data;
 reg [BUF_AW-1:0] buf_addr;
 reg  [7:0] buf_wdata;

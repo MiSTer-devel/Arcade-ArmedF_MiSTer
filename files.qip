@@ -10,10 +10,11 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/savestate/ss_adaptors.sv
 
 set_global_assignment -name SYSTEMVERILOG_FILE Arcade-ArmedFMD.sv
 
-# upstream modules (unmodified)
+# upstream modules (unmodified except where noted)
 # fx68k   : ijor/fx68k                 @ 0602ee4627b10f301298f2673d826cdd6baa9327
 # T80     : MiSTer-devel/T80           @ 830fd0315f0af5cdbcb0e703f1cea3ce4e91f538
 # jtopl   : jotego/jtopl               @ 7ac0c819ad274e208206f2acccbbde80aa06ed1a
+#           local patch: hdl/jtopl_reg_ch.v clears reg_fb (C0-C8 feedback) on rst (re-apply after updating)
 # mc8051  : Oregano Systems MC8051 IP core v1.6 (mc8051_design_v1.6.zip)
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/modules/fx68k/fx68k.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/modules/fx68k/fx68kAlu.sv

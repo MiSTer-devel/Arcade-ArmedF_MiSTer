@@ -46,10 +46,12 @@ endmodule
 
 
 // OPL2 register shadow: 256 register bytes, then the last selected register.
+// A game reset zeroes the OPL, so entries not written since then save as 0 (the chip's value) and sel goes to 0.
 module opl_shadow #(
     parameter int SS_IDX = -1
 ) (
     input              clk,
+    input              rst,           // game reset (the OPL's reset)
 
     input              cpu_we,        // sound CPU write strobe
     input              cpu_a0,        // 0 = register select, 1 = data
@@ -62,7 +64,8 @@ module opl_shadow #(
     ssbus_if.slave     ssbus
 );
 
-reg [7:0] regs [256];
+reg [7:0]   regs [256];
+reg [255:0] written = '0;            // entry written since the game reset
 
 wire       ss_acc = ssbus.access(SS_IDX);
 wire [8:0] ss_a   = ssbus.addr[8:0];
@@ -73,14 +76,26 @@ always @(posedge clk) begin
     if (ss_acc) begin
         if (ssbus.write) begin
             if (ss_a[8]) sel <= ssbus.data[7:0];
-            else         regs[ss_a[7:0]] <= ssbus.data[7:0];
+            else begin
+                regs[ss_a[7:0]]    <= ssbus.data[7:0];
+                written[ss_a[7:0]] <= 1'b1;
+            end
             ssbus.write_ack(SS_IDX);
         end else if (ssbus.read) begin
-            ssbus.read_response(SS_IDX, { 56'd0, ss_a[8] ? sel : regs[ss_a[7:0]] });
+            ssbus.read_response(SS_IDX, { 56'd0, ss_a[8] ? sel : ( written[ss_a[7:0]] ? regs[ss_a[7:0]] : 8'd0 ) });
         end
     end else if (cpu_we) begin
         if (!cpu_a0) sel <= cpu_d;
-        else         regs[sel] <= cpu_d;
+        else begin
+            regs[sel]    <= cpu_d;
+            written[sel] <= 1'b1;
+        end
+    end
+
+    // the game reset clears the OPL's registers and its selected register
+    if (rst) begin
+        written <= '0;
+        sel     <= 8'd0;
     end
 
     rd_q <= regs[rd_addr];

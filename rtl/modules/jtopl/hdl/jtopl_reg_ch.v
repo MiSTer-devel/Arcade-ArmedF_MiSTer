@@ -17,6 +17,9 @@
     Version: 1.0
     Date: 28-5-2022
 
+    2026-11-24 ArmedFMD local patch: reg_fb (C0-C8 feedback) cleared on rst like the other
+    channel registers; the YM3812 clears every register on reset (upstream 7ac0c81 doesn't).
+
 */
 
 module jtopl_reg_ch(
@@ -103,6 +106,7 @@ always @(posedge clk, posedge rst) begin
         for( i=0; i<9; i=i+1 ) begin
             reg_block[i] <= 0;
             reg_fnum [i] <= 0;
+            reg_fb   [i] <= 0;
         end
     end else if(cen) begin
         i = 0;

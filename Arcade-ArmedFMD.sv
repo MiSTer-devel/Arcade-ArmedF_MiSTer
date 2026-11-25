@@ -347,6 +347,7 @@ reg clk_16M_pause;
 // Clock enables: ce_XM is high the cycle before each clk_XM pulse.
 reg ce_16m, ce_6m, ce_4m;
 // CPUs run unless paused or frozen by a save state.
+// 68K register / text writes also need cpu_run: a freeze can hold a write cycle with clk_16M stuck high.
 wire cpu_run = ( ~pause_cpu & ~ss_pause ) | ss_cpu_execute;
 // Sound CPU and OPL2 run unless paused, and always during a save-state sequence.
 wire snd_run = ~pause_cpu | ss_pause;
@@ -1203,20 +1204,7 @@ always @ (posedge clk_sys) begin
     end
 end
 
-            
-dual_port_ram #(.LEN(16384)) nb1414m4_rom (
-    .clock_a ( clk_sys ),
-    .address_a ( nb1414m4_address ),
-    .wren_a ( 0 ),
-    .data_a ( ),
-    .q_a ( nb1414m4_dout ),
-
-    .clock_b ( clk_sys ),
-    .address_b ( ioctl_addr[13:0] ),
-    .wren_b ( nb1414m4_ioctl_wr ),
-    .data_b ( ioctl_dout ),
-    .q_b(  )
-    );
+// nb1414m4_dout comes from aux_rom (shared with the bootleg Z80 program, see below).
 
 //IORQ gets together with M1-pin active/low. 
 always @ (posedge clk_sys) begin
@@ -1297,7 +1285,7 @@ always @ (posedge clk_sys) begin
     end
 
     // both the 68k and the bootleg z80 write to the scroll registers
-    if ( clk_16M == 1 ) begin
+    if ( clk_16M == 1 && cpu_run ) begin
         // 68k writes
         if ( !m68k_rw ) begin
             if ( bg_scroll_x_cs == 1) begin
@@ -1382,10 +1370,10 @@ always @ (posedge clk_sys) begin
         end 
         
         // only a write to 0x07c00e clears to interrupt line
-        if ( irq_ack_cs == 1 ) begin
+        if ( irq_ack_cs == 1 && cpu_run ) begin
             m68k_ipl0_n <= 1 ;
             m68k_ipl1_n <= 1 ;
-        end else if ( irq_z80_cs == 1 ) begin
+        end else if ( irq_z80_cs == 1 && cpu_run ) begin
             //if (data & 0x4000 && ((m_vreg & 0x4000) == 0)) //0 -> 1 transition
             //    m_extra->set_input_line(0, HOLD_LINE);
             
@@ -1487,7 +1475,7 @@ always @ (posedge clk_sys) begin
         shared_w <= 0;
         
         // only 68k can read shared. the z80 is write only
-        if ( clk_16M == 1 && m68k_txt_ram_cs & !m68k_lds_n ) begin
+        if ( clk_16M == 1 && cpu_run && m68k_txt_ram_cs & !m68k_lds_n ) begin
             shared_addr <= m68k_a[12:1];
             case ( m68k_a[12:1] )
                 13'h00: nb1414m4_cmd[15:8] <= m68k_dout[7:0];
@@ -1511,7 +1499,7 @@ always @ (posedge clk_sys) begin
             shared_data <= nb1414m4_din;
             shared_w    <= 1;
             txt_ram_valid <= 0;
-        end else if ( clk_16M == 1 && !m68k_rw && m68k_txt_ram_cs & !m68k_lds_n ) begin
+        end else if ( clk_16M == 1 && cpu_run && !m68k_rw && m68k_txt_ram_cs & !m68k_lds_n ) begin
             if ( m68k_a[23:0] == 24'h06801e ) begin
                 nb1414m4_credits <= m68k_dout[7:0] ;
             end
@@ -1666,10 +1654,8 @@ wire curr_line;
 
 wire [9:0] sprite_y_adj = pcb_288 ? 10'd0 : 10'd128 ;
 
-// armedf (2), cclimbr2 (4), legion (5,6,7)
-// big fighter &  kozure (1) is 192 
-
-wire [9:0] max_sprites = ( pcb == 0 || pcb == 8 || pcb == 9 ) ? 127 : (pcb == 1 || pcb == 3) ? 191 : 511;
+// Sprite entries copied per frame: every board has 0x600 bytes of sprite RAM (192 entries).
+wire [9:0] max_sprites = 10'd192;
 reg  [9:0] sprite_count;
 
 // Free-running vblank edge for the sprite-list copy.
@@ -1880,12 +1866,12 @@ reg   sprite_x_256;
 reg   sprite_flip_x;
 reg   sprite_flip_y;
 
-// fx68k clock generation
-reg fx68_phi1;
+// fx68k phase: flips on each 68K enable only, so a pause or save-state stop can't repeat a phase.
+reg fx68_phi2;  // high: the next ce_16m is a phi2 step
 
 always @(posedge clk_sys) begin
-    if ( clk_16M == 1 ) begin
-        fx68_phi1 <= ~fx68_phi1;
+    if ( ce_16m ) begin
+        fx68_phi2 <= ~fx68_phi2;
     end
 end
 
@@ -1893,8 +1879,8 @@ fx68k fx68k (
     // clk_sys with phase enables
     .clk( clk_sys ),
     .HALTn( 1'b1 ),
-    .enPhi1( ce_16m &  fx68_phi1 ),
-    .enPhi2( ce_16m & ~fx68_phi1 ),
+    .enPhi1( ce_16m & ~fx68_phi2 ),
+    .enPhi2( ce_16m &  fx68_phi2 ),
 
     .extReset(reset | ss_reset_68k),
     .pwrUp(reset | ss_reset_68k),
@@ -1947,6 +1933,8 @@ reg  z80_a_irq_n;
 wire IORQ_a_n;
 wire MREQ_a_n;
 wire M1_a_n;
+wire HALT_a_n;
+wire z80a_hold, z80b_hold;    // save-state stops (z80_ss_hold)
 
 T80pa z80_a (
     .RESET_n    ( ~(reset | ss_z80_reset) ),
@@ -1970,7 +1958,7 @@ T80pa z80_a (
     .IORQ_n     ( IORQ_a_n ),
     .M1_n       ( M1_a_n ), // for interrupt ack
     .BUSAK_n    (),
-    .HALT_n     ( 1'b1 ),
+    .HALT_n     ( HALT_a_n ),
     .MREQ_n     ( MREQ_a_n ),
     .REG        ( z80a_reg )
 );
@@ -1991,6 +1979,7 @@ reg  z80_b_irq_n;
 wire IORQ_b_n;
 wire MREQ_b_n;
 wire M1_b_n;
+wire HALT_b_n;
 
 reg [9:0] fg_scroll_x;
 reg [9:0] fg_scroll_y;
@@ -2017,7 +2006,7 @@ T80pa z80_b (
     .IORQ_n     ( IORQ_b_n ),
     .M1_n       ( M1_b_n ), // for interrupt ack
     .BUSAK_n    (),
-    .HALT_n     ( 1'b1 ),
+    .HALT_n     ( HALT_b_n ),
     .MREQ_n     ( MREQ_b_n ),
     .REG        ( z80b_reg )
 );
@@ -2169,12 +2158,12 @@ wire gfx3_ioctl_wr       = rom_download & ioctl_wr & (ioctl_addr >= 24'h0c0000) 
 wire gfx1_ioctl_wr       = rom_download & ioctl_wr & (ioctl_addr >= 24'h140000) & (ioctl_addr < 24'h148000) ;
 
 //wire z80_a_rom_ioctl_wr  = rom_download & ioctl_wr & (ioctl_addr >= 24'h150000) & (ioctl_addr < 24'h160000) ;
-wire z80_b_rom_ioctl_wr  = rom_download & ioctl_wr & (ioctl_addr >= 24'h160000) & (ioctl_addr < 24'h164000) ;
+// 0x160000 (old bootleg Z80 slot) is unused; that program now loads at 0x180000 into aux_rom.
 
 //wire prom_ioctl_wr       = rom_download & ioctl_wr & (ioctl_addr >= 24'h104000) & (ioctl_addr < 24'h0f4100) ;
 
 wire i8751_ioctl_wr      = rom_download & ioctl_wr & (ioctl_addr >= 24'h170000) & (ioctl_addr < 24'h171000) ;
-wire nb1414m4_ioctl_wr   = rom_download & ioctl_wr & (ioctl_addr >= 24'h180000) & (ioctl_addr < 24'h184000) ;
+wire aux_rom_ioctl_wr    = rom_download & ioctl_wr & (ioctl_addr >= 24'h180000) & (ioctl_addr < 24'h184000) ;   // nb1414m4 or bootleg Z80
 
 // High scores, through main work RAM port B.
 wire        hs_present, hs_active;
@@ -2548,20 +2537,26 @@ dual_port_ram #(.LEN(2048)) z80_a_ram (
 
     );
     
-dual_port_ram #(.LEN(16384)) z80_b_rom (
+// NB1414M4 data, or the bootleg's extra Z80 program on pcb 8: no set has both, so they share 16 M10K.
+wire [7:0] aux_rom_q;
+
+dual_port_ram #(.LEN(16384)) aux_rom (
     .clock_a ( clk_sys ),
-    .clken_a ( ce_4m ),
-    .address_a ( z80_b_addr[13:0] ),
-    .wren_a ( z80_b_rom_cs & ~z80_b_wr_n ),
+    .clken_a ( ( pcb == 8 ) ? ce_4m : 1'b1 ),
+    .address_a ( ( pcb == 8 ) ? z80_b_addr[13:0] : nb1414m4_address ),
+    .wren_a ( 1'b0 ),
     .data_a ( ),
-    .q_a ( z80_b_rom_data ),
+    .q_a ( aux_rom_q ),
 
     .clock_b ( clk_sys ),
     .address_b ( ioctl_addr[13:0] ),
-    .wren_b ( z80_b_rom_ioctl_wr ),
+    .wren_b ( aux_rom_ioctl_wr ),
     .data_b ( ioctl_dout ),
     .q_b(  )
     );
+
+assign nb1414m4_dout  = aux_rom_q;
+assign z80_b_rom_data = aux_rom_q;
 
 reg  [11:0] gfx_txt_addr;
 wire  [7:0] gfx_txt_dout;
@@ -3030,6 +3025,7 @@ wire [7:0] opl_sh_sel, opl_sh_q;
 
 opl_shadow #(.SS_IDX(SSIDX_OPL)) opl_shadow (
     .clk( clk_sys ),
+    .rst( reset ),
     .cpu_we( sound_wr & ~opl_replay ),
     .cpu_a0( sound_addr ),
     .cpu_d( sound_data ),
@@ -3042,7 +3038,9 @@ opl_shadow #(.SS_IDX(SSIDX_OPL)) opl_shadow (
 // Replay each register as a select write then a data write, with settle time.
 always @(posedge clk_sys) begin
     opl_rp_we <= 1'b0;
-    if (opl_rp_start) begin
+    if (reset) begin
+        opl_replay <= 1'b0;   // a game reset mid-restore stops the replay
+    end else if (opl_rp_start) begin
         opl_replay   <= 1'b1;
         opl_rp_idx   <= 9'd0;
         opl_rp_cnt   <= 12'd0;
@@ -3146,19 +3144,28 @@ reg  ss_z80_dirset;
 wire ss_mcu_reset     = ( pcb == 3 ) && ( ( ss_state == SST_LOAD_READ ) || ( ss_state == SST_LOAD_OPL ) );
 wire ss_restore_reset = ( ss_state == SST_LOAD_DIR );
 
-// Z80s stop at an opcode fetch, so REG/DIR is a full snapshot.
-reg z80a_hold = 0, z80b_hold = 0, m1a_d, m1b_d;
-always @(posedge clk_sys) begin
-    m1a_d <= M1_a_n;
-    m1b_d <= M1_b_n;
-    if (!ss_freeze) begin
-        z80a_hold <= 1'b0;
-        z80b_hold <= 1'b0;
-    end else begin
-        if (m1a_d && !M1_a_n) z80a_hold <= 1'b1;
-        if (m1b_d && !M1_b_n) z80b_hold <= 1'b1;
-    end
-end
+// Z80s stop in T2 of a plain opcode fetch, so REG/DIR is a full snapshot.
+z80_ss_hold z80a_ss_hold (
+    .clk    ( clk_sys ),
+    .freeze ( ss_freeze ),
+    .cen_p  ( clk_4M & snd_run ),
+    .m1_n   ( M1_a_n ),
+    .mreq_n ( MREQ_a_n ),
+    .halt_n ( HALT_a_n ),
+    .din    ( z80_a_din ),
+    .hold   ( z80a_hold )
+);
+
+z80_ss_hold z80b_ss_hold (
+    .clk    ( clk_sys ),
+    .freeze ( ss_freeze ),
+    .cen_p  ( clk_4M ),
+    .m1_n   ( M1_b_n ),
+    .mreq_n ( MREQ_b_n ),
+    .halt_n ( HALT_b_n ),
+    .din    ( z80_b_din ),
+    .hold   ( z80b_hold )
+);
 
 // Freeze the i8751 only in its idle loop.
 reg ss_mcu_frozen = 0;
@@ -3291,6 +3298,51 @@ assign o = r[5];
 always @(posedge clk) begin
     r <= { r[4:0], i };
 end
+
+endmodule
+
+
+// Save-state stop point for a T80pa: T2 of a plain opcode fetch. The previous instruction's last register
+// write lands at the end of T1; PC, R, IR and the prefix state change at the end of T2.
+module z80_ss_hold
+(
+    input  wire       clk,
+    input  wire       freeze,     // stop at the next safe point while high
+    input  wire       cen_p,      // T80pa CEN_p before the hold gate
+    input  wire       m1_n,
+    input  wire       mreq_n,
+    input  wire       halt_n,
+    input  wire [7:0] din,        // T80pa DI
+    output wire       hold
+);
+
+localparam RUN = 2'd0, STEP = 2'd1, CHECK = 2'd2, HELD = 2'd3;
+
+reg [1:0] state = RUN;
+reg       m1_d  = 1'b1;
+reg [7:0] op    = 8'h00;    // last opcode byte fetched (T80 IR)
+
+// Not after a prefix (prefix state isn't in REG) or EI (it sets IFF at the end of this T2).
+wire op_unsafe = ( op == 8'hcb ) || ( op == 8'hdd ) || ( op == 8'hed ) || ( op == 8'hfd ) || ( op == 8'hfb );
+
+always @(posedge clk) begin
+    m1_d <= m1_n;
+    if ( !m1_n && !mreq_n ) op <= din;
+
+    if ( !freeze ) begin
+        state <= RUN;
+    end else begin
+        case ( state )
+            RUN:     if ( m1_d && !m1_n && !op_unsafe ) state <= STEP;   // opcode fetch starts (T1)
+            STEP:    if ( cen_p ) state <= CHECK;                        // CEN that ends T1
+            CHECK:   state <= ( !mreq_n && halt_n ) ? HELD : RUN;       // not an IRQ ack or HALT
+            HELD:    state <= HELD;
+            default: state <= RUN;
+        endcase
+    end
+end
+
+assign hold = ( state == HELD );
 
 endmodule
 

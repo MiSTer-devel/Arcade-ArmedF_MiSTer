@@ -33,6 +33,10 @@
 -- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 -- SOFTWARE.
 
+-- 2026-11-24 ArmedFMD: one DQ input register and registered A/BA/DQ/OE/CKE outputs, so all of them can
+-- sit in the IOE (sys.tcl sets FAST_INPUT/OUTPUT/OUTPUT_ENABLE_REGISTER). Same cycle timing at the pins
+-- and the same read latency (the second word goes out straight from the input register in the valid cycle).
+
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -201,7 +205,6 @@ architecture arch of sdram is
   signal load_mode_done : std_logic;
   signal active_done    : std_logic;
   signal refresh_done   : std_logic;
-  signal first_word     : std_logic;
   signal read_done      : std_logic;
   signal write_done     : std_logic;
   signal should_refresh : std_logic;
@@ -214,12 +217,29 @@ architecture arch of sdram is
   signal addr_reg : unsigned(SDRAM_COL_WIDTH+SDRAM_ROW_WIDTH+SDRAM_BANK_WIDTH-1 downto 0);
   signal data_reg : std_logic_vector(DATA_WIDTH-1 downto 0);
   signal we_reg   : std_logic;
-  signal q_reg    : std_logic_vector(DATA_WIDTH-1 downto 0);
 
-  -- aliases to decode the address register
-  alias col  : unsigned(SDRAM_COL_WIDTH-1 downto 0) is addr_reg(SDRAM_COL_WIDTH-1 downto 0);
-  alias row  : unsigned(SDRAM_ROW_WIDTH-1 downto 0) is addr_reg(SDRAM_COL_WIDTH+SDRAM_ROW_WIDTH-1 downto SDRAM_COL_WIDTH);
-  alias bank : unsigned(SDRAM_BANK_WIDTH-1 downto 0) is addr_reg(SDRAM_COL_WIDTH+SDRAM_ROW_WIDTH+SDRAM_BANK_WIDTH-1 downto SDRAM_COL_WIDTH+SDRAM_ROW_WIDTH);
+  -- read data: DQ input register (IOE), first word, second word held after the valid cycle
+  signal dq_in    : std_logic_vector(SDRAM_DATA_WIDTH-1 downto 0);
+  signal q_hi     : std_logic_vector(SDRAM_DATA_WIDTH-1 downto 0);
+  signal q_lo     : std_logic_vector(SDRAM_DATA_WIDTH-1 downto 0);
+  signal valid_r  : std_logic;
+
+  -- values the state registers take at the next clock edge (the outputs are registered from these)
+  signal next_wait_counter : natural range 0 to 16383;
+  signal next_addr_reg     : unsigned(SDRAM_COL_WIDTH+SDRAM_ROW_WIDTH+SDRAM_BANK_WIDTH-1 downto 0);
+  signal next_data_reg     : std_logic_vector(DATA_WIDTH-1 downto 0);
+
+  -- registered SDRAM outputs (IOE)
+  signal a_reg   : unsigned(SDRAM_ADDR_WIDTH-1 downto 0);
+  signal ba_reg  : unsigned(SDRAM_BANK_WIDTH-1 downto 0);
+  signal dq_reg  : std_logic_vector(SDRAM_DATA_WIDTH-1 downto 0);
+  signal dq_oe   : std_logic;
+  signal cke_reg : std_logic;
+
+  -- aliases to decode the next address register
+  alias next_col  : unsigned(SDRAM_COL_WIDTH-1 downto 0) is next_addr_reg(SDRAM_COL_WIDTH-1 downto 0);
+  alias next_row  : unsigned(SDRAM_ROW_WIDTH-1 downto 0) is next_addr_reg(SDRAM_COL_WIDTH+SDRAM_ROW_WIDTH-1 downto SDRAM_COL_WIDTH);
+  alias next_bank : unsigned(SDRAM_BANK_WIDTH-1 downto 0) is next_addr_reg(SDRAM_COL_WIDTH+SDRAM_ROW_WIDTH+SDRAM_BANK_WIDTH-1 downto SDRAM_COL_WIDTH+SDRAM_ROW_WIDTH);
 begin
   -- state machine
   fsm : process (state, wait_counter, req, we_reg, load_mode_done, active_done, refresh_done, read_done, write_done, should_refresh)
@@ -333,13 +353,11 @@ begin
     if reset = '1' then
       wait_counter <= 0;
     elsif rising_edge(clk) then
-      if state /= next_state then -- state changing
-        wait_counter <= 0;
-      else
-        wait_counter <= wait_counter + 1;
-      end if;
+      wait_counter <= next_wait_counter;
     end if;
   end process;
+
+  next_wait_counter <= 0 when state /= next_state else wait_counter + 1;  -- 0 when the state changes
 
   -- the refresh counter is used to periodically trigger a refresh operation
   update_refresh_counter : process (clk, reset)
@@ -369,28 +387,35 @@ begin
     end if;
   end process;
 
+  -- what addr_reg/data_reg hold after the next clock edge
+  next_addr_reg <= shift_left(resize(addr, addr_reg'length), 1) when start = '1' else addr_reg;
+  next_data_reg <= data when start = '1' else data_reg;
+
   -- latch the output data as it's bursted from the SDRAM
   latch_sdram_data : process (clk)
   begin
     if rising_edge(clk) then
-      valid <= '0';
+      dq_in   <= sdram_dq;   -- the only register on each DQ pin, so it goes in the IOE
+      valid_r <= '0';
 
-      if state = READ then
-        if first_word = '1' then
-          q_reg(31 downto 16) <= sdram_dq;
-        elsif read_done = '1' then
-          q_reg(15 downto 0) <= sdram_dq;
-          valid <= '1';
-        end if;
+      -- dq_in holds the first word in the read_done cycle and the second word in the valid cycle
+      if state = READ and read_done = '1' then
+        q_hi    <= dq_in;
+        valid_r <= '1';
+      end if;
+
+      if valid_r = '1' then
+        q_lo <= dq_in;
       end if;
     end if;
   end process;
+
+  valid <= valid_r;
 
   -- set wait signals
   load_mode_done <= '1' when wait_counter = LOAD_MODE_WAIT-1 else '0';
   active_done    <= '1' when wait_counter = ACTIVE_WAIT-1    else '0';
   refresh_done   <= '1' when wait_counter = REFRESH_WAIT-1   else '0';
-  first_word     <= '1' when wait_counter = CAS_LATENCY      else '0';
   read_done      <= '1' when wait_counter = READ_WAIT-1      else '0';
   write_done     <= '1' when wait_counter = WRITE_WAIT-1     else '0';
 
@@ -407,35 +432,56 @@ begin
   -- assert the acknowledge signal at the beginning of the ACTIVE state
   ack <= '1' when state = ACTIVE and wait_counter = 0 else '0';
 
-  -- set output data
-  q <= q_reg;
+  -- set output data (second word straight from the input register in the valid cycle)
+  q(DATA_WIDTH-1 downto SDRAM_DATA_WIDTH) <= q_hi;
+  q(SDRAM_DATA_WIDTH-1 downto 0)          <= dq_in when valid_r = '1' else q_lo;
 
-  -- deassert the clock enable at the beginning of the INIT state
-  sdram_cke <= '0' when state = INIT and wait_counter = 0 else '1';
+  -- registered SDRAM outputs: each takes the value the old decode of state/wait_counter/addr_reg
+  -- had for the next cycle, so the pins change on the same clock edges as the command
+  latch_sdram_outputs : process (clk, reset)
+  begin
+    if reset = '1' then
+      a_reg   <= "0010000000000";
+      ba_reg  <= (others => '0');
+      dq_reg  <= (others => '0');
+      dq_oe   <= '0';
+      cke_reg <= '0';
+    elsif rising_edge(clk) then
+      -- address (READ/WRITE with auto precharge)
+      case next_state is
+        when INIT         => a_reg <= "0010000000000";
+        when MODE         => a_reg <= MODE_REG;
+        when ACTIVE       => a_reg <= next_row;
+        when READ | WRITE => a_reg <= "0010" & next_col;
+        when others       => a_reg <= (others => '0');
+      end case;
+
+      -- bank
+      case next_state is
+        when ACTIVE | READ | WRITE => ba_reg <= next_bank;
+        when others                => ba_reg <= (others => '0');
+      end case;
+
+      -- write data: high word, then low word (held for the rest of the WRITE state)
+      if next_wait_counter = 0 then
+        dq_reg <= next_data_reg(DATA_WIDTH-1 downto DATA_WIDTH-SDRAM_DATA_WIDTH);
+      elsif next_wait_counter = 1 then
+        dq_reg <= next_data_reg(SDRAM_DATA_WIDTH-1 downto 0);
+      end if;
+      if next_state = WRITE then dq_oe <= '1'; else dq_oe <= '0'; end if;
+
+      -- clock enable low only at the start of INIT
+      if next_state = INIT and next_wait_counter = 0 then cke_reg <= '0'; else cke_reg <= '1'; end if;
+    end if;
+  end process;
+
+  sdram_a   <= a_reg;
+  sdram_ba  <= ba_reg;
+  sdram_cke <= cke_reg;
+  sdram_dq  <= dq_reg when dq_oe = '1' else (others => 'Z');
 
 	-- set SDRAM control signals
   (sdram_cs_n, sdram_ras_n, sdram_cas_n, sdram_we_n) <= cmd;
-
-  -- set SDRAM bank
-  with state select
-    sdram_ba <=
-      bank            when ACTIVE,
-      bank            when READ,
-      bank            when WRITE,
-      (others => '0') when others;
-
-  -- set SDRAM address
-  with state select
-    sdram_a <=
-      "0010000000000" when INIT,
-      MODE_REG        when MODE,
-      row             when ACTIVE,
-      "0010" & col    when READ,   -- auto precharge
-      "0010" & col    when WRITE,  -- auto precharge
-      (others => '0') when others;
-
-  -- decode the next 16-bit word from the write buffer
-  sdram_dq <= data_reg((BURST_LENGTH-wait_counter)*SDRAM_DATA_WIDTH-1 downto (BURST_LENGTH-wait_counter-1)*SDRAM_DATA_WIDTH) when state = WRITE else (others => 'Z');
 
   -- set SDRAM data mask
   sdram_dqmh <= '0';

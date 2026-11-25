@@ -28,7 +28,7 @@ The intent is for this core to be a 1:1 implementation of the Nichibutsu (Terra 
 |----|---------|--------|
 | [**fx68k**](https://github.com/ijor/fx68k)                                                   | [**Motorola 68000 CPU**](https://en.wikipedia.org/wiki/Motorola_68000) | Jorge Cwik                    |
 | [**T80**](https://github.com/MiSTer-devel/T80)                                               | [**Zilog Z80 CPU**](https://en.wikipedia.org/wiki/Zilog_Z80)           | Daniel Wallner / MiSTer-devel |
-| [**jtopl2**](https://github.com/jotego/jtopl)                                                | [**Yamaha OPL 2**](https://en.wikipedia.org/wiki/Yamaha_OPL#OPL2)      | Jose Tejada                   |
+| [**jtopl2**](https://github.com/jotego/jtopl) (local patch: `jtopl_reg_ch.v` clears channel feedback on reset) | [**Yamaha OPL 2**](https://en.wikipedia.org/wiki/Yamaha_OPL#OPL2)      | Jose Tejada                   |
 | [**MC8051 IP core v1.6**](https://www.oreganosystems.at/) + native `rtl/i8751.sv` wrapper     | [**Intel 8751**](https://en.wikipedia.org/wiki/Intel_8051)             | Oregano Systems (LGPL)        |
 | [**Template_MiSTer sys/**](https://github.com/MiSTer-devel/Template_MiSTer) (incl. yc_out)  | MiSTer framework                                                      | MiSTer-devel                  |
 | [**Arcade-TaitoF2_MiSTer**](https://github.com/MiSTer-devel/Arcade-TaitoF2_MiSTer) save-state code (`rtl/savestate/`: ddram, memory_stream, savestates, savestate_ui) | Save states | Martin Donlon (GPL-2.0+) |

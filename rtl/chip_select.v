@@ -132,8 +132,8 @@ always @ (*) begin
         pcb_terraf: begin
 
             m68k_rom_cs      = m68k_cs( 24'h000000, 24'h05ffff ) ;
-            m68k_spr_cs      = m68k_cs( 24'h060000, 24'h0603ff ) ; // 1k
-            m68k_ram_cs      = m68k_cs( 24'h060400, 24'h063fff ) ; // 15k
+            m68k_spr_cs      = m68k_cs( 24'h060000, 24'h0605ff ) ; // 1.5k, 192 sprites
+            m68k_ram_cs      = m68k_cs( 24'h060600, 24'h063fff ) ; // 14.5k
 
             m68k_tile_pal_cs = m68k_cs( 24'h064000, 24'h064fff ) ; // 4k
             m68k_txt_ram_cs  = m68k_cs( 24'h068000, 24'h069fff ) ; // 4k shared (1k tile attr) low byte
@@ -217,8 +217,8 @@ always @ (*) begin
         pcb_armedf: begin
             m68k_rom_cs      = m68k_cs( 24'h000000, 24'h05ffff ) ;
             
-            m68k_spr_cs      = m68k_cs( 24'h060000, 24'h0603ff ) ; // 1k
-            m68k_ram_cs      = m68k_cs( 24'h060400, 24'h063fff ) ; // 15k
+            m68k_spr_cs      = m68k_cs( 24'h060000, 24'h0605ff ) ; // 1.5k, 192 sprites
+            m68k_ram_cs      = m68k_cs( 24'h060600, 24'h063fff ) ; // 14.5k
             
             m68k_ram_2_cs    = m68k_cs( 24'h064000, 24'h065fff ) ; // 8k  
 
@@ -487,8 +487,8 @@ always @ (*) begin
         pcb_terrafjb: begin
 
             m68k_rom_cs      = m68k_cs( 24'h000000, 24'h05ffff ) ;
-            m68k_spr_cs      = m68k_cs( 24'h060000, 24'h0603ff ) ; // 1k
-            m68k_ram_cs      = m68k_cs( 24'h060400, 24'h063fff ) ; // 15k
+            m68k_spr_cs      = m68k_cs( 24'h060000, 24'h0605ff ) ; // 1.5k, 192 sprites
+            m68k_ram_cs      = m68k_cs( 24'h060600, 24'h063fff ) ; // 14.5k
 
             m68k_tile_pal_cs = m68k_cs( 24'h064000, 24'h064fff ) ; // 4k
             m68k_txt_ram_cs  = m68k_cs( 24'h068000, 24'h069fff ) ; // 4k shared (1k tile attr) low byte
@@ -531,8 +531,8 @@ always @ (*) begin
         pcb_terrafb: begin
 
             m68k_rom_cs      = m68k_cs( 24'h000000, 24'h05ffff ) ;
-            m68k_spr_cs      = m68k_cs( 24'h060000, 24'h0603ff ) ; // 1k
-            m68k_ram_cs      = m68k_cs( 24'h060400, 24'h063fff ) ; // 15k
+            m68k_spr_cs      = m68k_cs( 24'h060000, 24'h0605ff ) ; // 1.5k, 192 sprites
+            m68k_ram_cs      = m68k_cs( 24'h060600, 24'h063fff ) ; // 14.5k
 
             m68k_tile_pal_cs = m68k_cs( 24'h064000, 24'h064fff ) ; // 4k
             m68k_txt_ram_cs  = m68k_cs( 24'h068000, 24'h069fff ) ; // 4k shared (1k tile attr) low byte
